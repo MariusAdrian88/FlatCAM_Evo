@@ -27,6 +27,27 @@ GCode Sender, machine profiles and levelling (safety audit 7):
 - fixed: E-Cut checks the probe before each seek, rejects contacts outside the requested travel and requires the dedicated Home switch to release before establishing zero
 - added: the audit report, paired refusal and acceptance tests, and operator guidance for Check, startup blocks, reconnect and the web pendant
 
+GCode Sender, machine profiles and levelling (safety audit 8):
+- fixed: a spindle command approved through Automation no longer aborts a running GRBL job with the spindle on. The approval also stays valid while the job is in a G4 dwell, and a spindle command that was not sent is shown to the operator
+- fixed: at a tool change pause, Zero, a typed Z position, Measure and Apply refuse to write into a work offset that the job does not restore on Resume. Before, a G55 typed in the console could make the next tool cut too deep
+- fixed: at a tool change pause of a levelled job, Zero Z keeps the height map and the job can resume. Zero Z is refused where the height map is not 0. A refused Zero or Apply keeps the height map, the plate reference and the measurement
+- fixed: a levelled job with more than one tool change resumes after each Z zero or fixed plate Apply. A job that uses two work offsets can set Z in both
+- fixed: a machine that reports work positions ($10=0) can start and resume a job with a machine profile
+- fixed: Hold, Stop and E-Stop no longer wait for a large amount of incoming data. A Hold pressed while a command or the first job line waits to be sent now keeps that line from the controller
+- fixed: a sleeping controller, or one that no longer answers after a Stop, can be disconnected. The Sender asks for confirmation when the controller does not answer
+- fixed: a large backlog of data on a network connection is no longer treated as a timeout
+- fixed: Home and Check ask to stop the spindle when a stored startup line sets a spindle speed. Before, the startup line could change the speed of the running spindle
+- fixed: the centre probe no longer fails in inch projects when GRBL reports in millimeters
+- fixed: the Hold, Resume, reset and safety door messages now say what the Sender knows about the state of the machine
+- fixed: Automation reports a refused jog, Hold, Stop or Start as an error instead of ok. An Automation Resume is sent only while its permission is valid.
+- fixed: a feed override from the web pendant that arrives too late is dropped
+- fixed: machine profile checks report a subprogram or macro call after the last move as not checked. Rounding in inch reports ($13=1) no longer refuses a cut on the edge of the bed. Inexact arcs are checked on the circle that GRBL travels
+- fixed: arcs with line numbers, or after G92 or G10, are split for the controller. The XY calibration accepts programs with N line numbers
+- fixed: levelling accepts lowercase G-code, and a levelled job can no longer store the height compensation in a work offset. M67 and M68 after the program end are refused
+- fixed: E-Cut grid and edge probing work again with the automatic retract of the board after a contact. Grid probing also works when the positions are reported in inches ($13=1); lengths in inches now have 4 decimals
+- fixed: after a Stop or a limit trip, the E-Cut can be reset while the limit switch is still active and jogged off the switch. That jog can be stopped. All other moves stay refused until Home
+- fixed: an E-Cut probe target that cannot run is refused with an error and no longer raises an alarm. A settings file that cannot be written no longer stops a running job, and a warning tells that the settings were not saved
+
 26.12.2026
 
 GCode Sender, machine profiles and levelling:

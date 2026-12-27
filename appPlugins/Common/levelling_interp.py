@@ -571,6 +571,8 @@ def new_levelling_state(arc_segment=1.0, units=None, map_bounds=None, home_wcs=N
     # shifted: True after a line that moves the X/Y work origin (G92, G10 L2/L20, ...),
     #   a G word that is not read or a subprogram call; the rest of the program is out
     #   of the frame of the map
+    # distorted: True after a line that can change how the program coordinates map to the machine (G52, G51,
+    #   G68, G16, a G word that is not read, a subprogram), not only move an origin; `shifted` is set too
     # cutter_comp: True under G41/G42 (None when unknown); cutter: G1 moves not
     #   compensated because of it
     # cycle: True while a canned cycle is the motion mode (None when unknown)
@@ -593,7 +595,7 @@ def new_levelling_state(arc_segment=1.0, units=None, map_bounds=None, home_wcs=N
             'known': set(), 'arc_segment': float(arc_segment), 'arcs_split': 0, 'unparsed': 0,
             'unknown': 0, 'g_unknown': False, 'frame': 0,
             'home_units': home_units, 'units': home_units, 'home_wcs': None, 'wcs': None,
-            'moved': False, 'shifted': False, 'cutter_comp': False, 'cutter': 0,
+            'moved': False, 'shifted': False, 'distorted': False, 'cutter_comp': False, 'cutter': 0,
             'cycle': False, 'cycle_code': None, 'cycle_return': 98.0, 'cycle_r': None,
             'cycle_z': None, 'cycle_q': None, 'cycle_p': None, 'cycle_initial_z': None,
             'cycle_initial_phys': None,
@@ -1008,7 +1010,10 @@ def _arc_splittable(info, state):
     if (state['plane'] != 17 or state['inverse_feed'] is not False or state['arc_abs'] is None
             or state['abs'] is None):
         return False
-    if not info['letters'] <= _ARC_SPLIT_LETTERS:
+    # A line number has no effect on the motion, the pieces do not repeat it. Not for the Levelling plugin,
+    # whose output does not change.
+    numbered = state.get('strict') or state.get('numbered')
+    if not info['letters'] - ({'N'} if numbered else set()) <= _ARC_SPLIT_LETTERS:
         return False
     if 'P' in info['words'] and info['words']['P'] != 1.0:
         return False
@@ -1669,6 +1674,12 @@ def _level_line(line, state, offset_fn, decimals):
     # positions cannot restore the original map after an unresolved shift.
     xy_word = any(letter in masked.upper() for letter in 'XY')
     z_word = 'Z' in masked.upper()
+    # G92 Z / G10 L20 Z store the present position: with compensation in it, the offset is wrong by the map
+    # height. Right after a contact probe the position is the touched surface.
+    if (z_word and state['probe_xy'] is None
+            and (92.0 in non_modal_gs or (10.0 in non_modal_gs and info['words'].get('L') == 20.0))
+            and (state['applied'] is None or abs(state['applied']) > 10 ** -decimals)):
+        state.setdefault('stored_offset', line)
     if any(g in non_modal_gs for g in (92.1, 92.2, 92.3)) or (92.0 in non_modal_gs and xy_word):
         state['shifted'] = True
     elif 92.0 in non_modal_gs and z_word:
@@ -1708,16 +1719,16 @@ def _level_line(line, state, offset_fn, decimals):
     # G52 (local offset, also in Z) and scale, mirror, rotation, polar or diameter mode
     if ((52.0 in g_words and (xy_word or z_word))
             or any(g in _FRAME_CHANGE_G_CODES for g in g_words)):
-        state['shifted'] = True
+        state['shifted'] = state['distorted'] = True
     if unparsed and masked.upper().count('G') > len(g_words):
         # A G word that is not read (lower case "g92.1", "G[92]", "G#1") can be any
         # G code: a units or WCS change, or an origin reset without an X/Y word
         # (G92.1/.2/.3). A later explicit word can not undo it.
-        state['shifted'] = True
+        state['shifted'] = state['distorted'] = True
     if 65.0 in g_words or _SUBPROGRAM_CALL_RE.search(masked.upper()):
         # The tool does not see the codes of a subprogram (O-word call, M98, G65), and
         # the lines of an O-word block (sub, while, if, repeat) run 0 or many times.
-        state['shifted'] = True
+        state['shifted'] = state['distorted'] = True
     for g in g_words:
         if g in _CUTTER_COMP_G_CODES:
             state['cutter_comp'] = True
@@ -1797,6 +1808,9 @@ def _level_line(line, state, offset_fn, decimals):
                         or state['Z'] is None or state['applied'] is None
                         or not state['Z'] + state['applied'] > _map_top(state) + 1e-12):
                     state['unsafe_motion' if machine_feed else 'unsafe_rapid'] = line
+            if 'Z' in moved:
+                # a machine or stored position: the compensation is not in it
+                state['applied'] = 0.0
             # Neither machine nor stored positions establish work coordinates.
             _lose_axes(state, moved)
         elif any(g in non_modal_gs for g in (92.1, 92.2, 92.3)):

@@ -132,7 +132,8 @@ class SenderStartWorkflowTest(unittest.TestCase):
         for end, tail in (('M30', 'M3 S9000'), ('M2', 'M8'), ('M02', 'M04 S12000'),
                           ('m30', 'm03 s9000'), ('M30', 'M7'), ('M30', 'M62 P1'),
                           ('M2', 'M64 P2'), ('M30', 'N10 M08'), ('M3/0', 'M/3 S9000'),
-                          ('M2.0001', 'M8.0001')):
+                          ('M2.0001', 'M8.0001'),
+                          ('M30', 'M67 E0 Q0.5'), ('M2', 'M68 E1 Q-1')):
             with self.subTest(end=end, tail=tail):
                 source = 'G21 G90\nG0 X0 Y0\nG1 X1 F100\n%s\n%s' % (end, tail)
                 tool = make_stream_tool(FakeGrbl(), source=source)
@@ -147,7 +148,7 @@ class SenderStartWorkflowTest(unittest.TestCase):
         from tests.grbl_stream_helpers import make_stream_tool
         for end, tail in (('M30', '(M3 S9000)'), ('M2', '; M8'), ('M30', 'M5 M9'),
                           ('M30', 'M05\nM09'), ('M30', 'M63 P1'), ('M30', 'M65 P2'),
-                          ('M30', 'M30'), ('M30', 'M2')):
+                          ('M30', 'M30'), ('M30', 'M2'), ('M30', 'M67 E0 Q0'), ('M2', 'M68 E1 Q0.0')):
             with self.subTest(end=end, tail=tail):
                 source = 'G21 G90\nG0 X0 Y0\nG1 X1 F100\n%s\n%s' % (end, tail)
                 tool = make_stream_tool(FakeGrbl(), source=source)
@@ -155,6 +156,17 @@ class SenderStartWorkflowTest(unittest.TestCase):
                 self.assertFalse(prepared.error)
                 restart = SenderGen.prepare_restart(SenderGen.clean_lines(source), 1, 5, 'MM', 4)
                 self.assertFalse(restart.error)
+
+    def test_restart_needs_a_line_for_the_spindle_dwell(self):
+        from appPlugins.ToolGcodeSender import SenderGen
+        head = ['G21 G90 G94 G17 G54 M5 M9 G49', 'G0 X0 Y0 Z5']
+        for cut in ('M3 S10000 G1 X10 F100', 'M3 S10000 G2 I5 J0 F100'):
+            with self.subTest(cut=cut):
+                with self.assertRaisesRegex(ValueError, 'dwell'):
+                    SenderGen.restart_preamble(head + [cut], 3, 5.0, 'MM', spindle_dwell=3.0)
+        resumed = SenderGen.restart_preamble(head + ['M3 S10000', 'G1 X10 F100'], 3, 5.0, 'MM',
+                                             spindle_dwell=3.0)[1]
+        self.assertIn('M3 S10000 G4 P3', resumed)
 
     def test_linear_or_unknown_a_before_units_needs_start_confirmation(self):
         from appPlugins.ToolGcodeSender import SenderGen
@@ -675,16 +687,21 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
                 if cmd.startswith('$J='):
                     self.replies['$G'] = ['[GC:G0 G54 G17 G20 G91 G94 M5 M9 T0 F0 S0]', 'ok']
                     factor = 25.4 if self.report_inches else 1.0
-                    self.replies['?'] = ['<Tool|MPos:%.6f,%.6f,%.6f|FS:0,0>' %
-                                         (self.jog_x / factor, 10 / factor, -10 / factor)]
+                    # $10=0: WPos, and most reports have no WCO (the G54 offset of make_tool is Z-20)
+                    key, z = ('WPos', 10) if self.wpos else ('MPos', -10)
+                    self.replies['?'] = ['<Tool|%s:%.6f,%.6f,%.6f|FS:0,0>' %
+                                         (key, self.jog_x / factor, 10 / factor, z / factor)]
                 super()._answer(cmd)
 
-        for inches, x, rejected in ((False, 290.0, True), (True, 100.0, False)):
-            with self.subTest(inches=inches), tempfile.TemporaryDirectory() as folder:
+        for inches, x, rejected, wpos in ((False, 290.0, True, False), (True, 100.0, False, False),
+                                          (False, 290.0, True, True), (False, 100.0, False, True),
+                                          (True, 100.0, False, True)):
+            with self.subTest(inches=inches, x=x, wpos=wpos), tempfile.TemporaryDirectory() as folder:
                 source = 'G21\nG90\nG0 X10 Y10 Z5\nM6\nG91 G0 X1\n'
                 tool, fake = self.make_stream(folder, False, source, JogFake)
                 fake.jog_x = x
                 fake.report_inches = inches
+                fake.wpos = wpos
                 tool.grbl._grbl_report_inches = inches
                 if inches:
                     fake.replies['$#'][0] = '[G54:0,0,%.8f]' % (-20 / 25.4)
@@ -695,6 +712,44 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
                                  (fake.commands(), tool.app.inform.emit.call_args_list))
                 if not rejected:
                     self.assertEqual(ended_how(tool), 'finished')
+
+    def test_wpos_reports_without_wco_start_and_a_changed_offset_is_still_refused(self):
+        """$10=0: WCO is in some reports only. The offsets of `$#` give the machine position in every read."""
+        import tempfile
+
+        class WposFake(FakeGrbl):
+            pattern, change, polls = (False,), False, 0
+
+            def _answer(self, cmd):
+                if cmd == '?':
+                    wco = self.pattern[min(self.polls, len(self.pattern) - 1)]
+                    self.polls += 1
+                    text = '<Idle|WPos:%.3f,%.3f,%.3f|FS:0,0' % (self.x, self.y, self.z)
+                    self._send(text + ('|WCO:%.3f,%.3f,%.3f' % self.offset if wco else '') + '>')
+                    return
+                super()._answer(cmd)
+                if cmd == '$#' and self.change:     # another sender or the pendant sets a new zero after the read
+                    self.change = False
+                    self.offset = (0.0, 0.0, -19.0)
+                    self.z = 19.0       # the machine did not move
+                    self.replies['$#'][0] = '[G54:0.000,0.000,-19.000]'
+
+        job = 'G21\nG90\nG94\nF100\nG0 Z5\nG0 X10 Y10\nG1 Z-1\nG1 X20 Y10\nG0 Z5\n'
+        for pattern, change in (((False,), False), ((True, False), False), ((False, True), False),
+                                ((False,), True), ((True,), True)):
+            with self.subTest(pattern=pattern, change=change), tempfile.TemporaryDirectory() as folder:
+                tool, fake = self.make_tool(folder, False, fake_cls=WposFake)
+                fake.pattern, fake.change = pattern, change
+                tool.app.collection.get_by_name.return_value.source_file = job
+                tool._confirm_profile_stream = MagicMock(return_value=False)
+                tool.on_start()
+                texts = [str(m) for m in tool.app.inform.emit.call_args_list]
+                tool._confirm_profile_stream.assert_not_called()
+                if change:
+                    self.assertEqual(self.streamed(fake), [])
+                    self.assertTrue([t for t in texts if 'changed after' in t], texts)
+                else:
+                    self.assertEqual(self.streamed(fake), job.strip().split('\n'), texts)
 
     def test_tool_change_resume_route_checks_the_tlo_against_the_z_travel(self):
         import tempfile

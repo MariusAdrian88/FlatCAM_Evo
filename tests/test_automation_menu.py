@@ -1,4 +1,5 @@
 """The Automation tools that work on the project, without an editor session."""
+import collections
 import json
 import os
 import queue
@@ -11,6 +12,7 @@ import time
 from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 import shapely
@@ -4232,3 +4234,261 @@ def test_machine_spindle_rechecks_actual_worker_and_fresh_retry(path, change):
         if tool.grbl._grbl_op is not None:
             tool.grbl._grbl_release(tool.grbl._grbl_op)
         parent.deleteLater()
+
+
+@pytest.mark.parametrize('case', ['on', 'dwell', 'off_step', 'revoked', 'button'])
+def test_spindle_request_reaches_the_controller_of_a_running_job_only_while_approved(case, monkeypatch):
+    from appMCP import Machine
+    from appPlugins.Common.grbl.grbl_client import StepGate
+    from grbl_stream_helpers import make_stream_tool, HookFake, ended_how, gcode
+    from test_automation_gcode import machine_client
+
+    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    monkeypatch.setattr(Machine, 'ask_beside_stop', lambda *args, **kwargs: True)   # the operator answers Yes
+    connection = machine_client()[0]
+    fake = HookFake()
+    tool = make_stream_tool(fake, source=gcode(30))
+    ui = tool.ui
+    ui.controller_combo.currentData.return_value = 'virtual_grbl'
+    ui.connection_combo.currentData.return_value = 'serial'
+    ui.com_list_combo.currentText.return_value = 'COM9'
+    ui.baudrates_list_combo.currentText.return_value = '115200'
+    ui.network_host_entry.get_value.return_value = 'localhost'
+    ui.network_port_entry.get_value.return_value = 23
+    ui.jog_fr_entry.get_value.return_value = 100
+    ui.spindle_rpm_entry.get_value.return_value = 1000
+    ui.spindle_button.isChecked.return_value = False
+    tool._spindle_on = case == 'off_step'
+    tool._plate_removed_ok = lambda: True
+    connection.app.grbl_sender_tool = tool
+    command = b'M5\n' if case == 'off_step' else b'M3 S1000\n'
+    seen = {}
+
+    def request():
+        if case == 'button':
+            tool.on_spindle_button(True)
+            return
+        if case == 'dwell':     # GRBL reports Idle in a G4 of the job: the request in the queue stays approved
+            tool.grbl._controller_state = 'Run'
+        seen['answer'] = Machine.dispatch(connection, 'flatcam_machine_spindle', dict(enabled=case != 'off_step'))
+        if case == 'dwell':
+            tool.grbl._controller_state = 'Idle'
+        if case == 'revoked':
+            connection.runner.permissions['machine'] = False
+
+    if case == 'off_step':
+        tool._step_gate = StepGate()
+        tool._step_gate.enabled = True
+        real_wait = tool._on_step_wait
+
+        def on_step_wait(index):
+            real_wait(index)
+            if index == 0:
+                tool._step_gate.release()
+                return
+            request()
+            tool._step_gate.enabled = False
+
+        tool._on_step_wait = on_step_wait
+    else:
+        fake.actions[('G1 X05.000 Y0.000 F100', 1)] = request
+
+    # a lost step would wait for the operator without a limit
+    end, real_readline = time.monotonic() + 10, fake.readline
+
+    def readline():
+        if time.monotonic() > end:
+            raise OSError('the stream did not finish')
+        return real_readline()
+
+    fake.readline = readline
+    tool.on_start()
+
+    assert ended_how(tool) == 'finished'
+    assert b'!' not in fake.written and b'\x18' not in fake.written
+    assert fake.written.count(b'G1 X29.000 Y0.000 F100\n') == 1
+    assert fake.written.count(command) == (0 if case == 'revoked' else 1)
+    if case == 'revoked':   # the operator hears of the command that was not sent, not only the console
+        assert any('[ERROR' in str(call.args[0]) and 'M3 S1000' in str(call.args[0])
+                   for call in tool.app.inform.emit.call_args_list)
+    if case != 'button':
+        assert seen['answer']['status'] == 'ok'
+
+
+@pytest.mark.parametrize('allowed', [True, False])
+def test_spindle_request_refused_while_the_job_drains_does_not_fail_it(allowed):
+    from grbl_stream_helpers import make_stream_tool, FakeGrbl
+    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    fake = FakeGrbl()
+    tool = make_stream_tool(fake)
+    op = tool.grbl._grbl_reserve('stream', motion=True)
+    try:
+        op.spindle_commands = collections.deque([('M3 S1000', lambda: None if allowed else 'Approval expired.')])
+        assert tool.grbl._grbl_wait_idle(op)
+        assert not op.failed
+        assert fake.written.count(b'M3 S1000\n') == (1 if allowed else 0)
+    finally:
+        tool.grbl._grbl_release(op)
+
+
+def native_machine_client(tool, monkeypatch, ask=False):
+    """A client of a real Sender; the approval question is not the subject here."""
+    from appMCP import Approvals, Machine
+
+    if not ask:
+        monkeypatch.setattr(Approvals, 'asks', lambda *args: False)
+    runner = SimpleNamespace(session=None, permissions=dict(inspect=True, machine=True))
+    app = SimpleNamespace(automation=runner, call_source='app', grbl_sender_tool=tool, app_units='MM', decimals=3,
+                          automation_tool=SimpleNamespace(_confirm_dialog=lambda text: True), ui=None)
+
+    def require(category):
+        if not runner.permissions.get(category):
+            raise PermissionError('%s is off' % category)
+
+    client = SimpleNamespace(app=app, runner=runner, session=None, workflow=None, require=require)
+    tool.grbl._grbl_connected = True
+    tool.grbl._controller_state_time = time.monotonic()
+    return lambda action, **args: Machine.dispatch(client, 'flatcam_machine_' + action, args), client
+
+
+@pytest.mark.parametrize('action, fault', [
+    ('jog', None), ('jog', 'mpg'), ('jog', 'dirty'), ('jog', 'tool_busy'), ('hold', None), ('hold', 'port'),
+    ('stop', None), ('stop', 'port'), ('stop', 'reset_lost'), ('start', None), ('start', 'mpg'), ('hold', 'held_jog')])
+def test_machine_action_that_the_sender_did_not_send_is_an_error(action, fault, monkeypatch):
+    import serial
+    from grbl_stream_helpers import make_stream_tool, FakeGrbl, gcode
+
+    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    fake = FakeGrbl()
+    tool = make_stream_tool(fake, source=gcode(3))
+    tool.app.app_units, tool.app.decimals = 'MM', 3
+    tool.ui.jog_fr_entry.get_value.return_value = 100.0
+    tool.ui.jog_step_entry.get_value.return_value = 1.0
+    tool.grbl._controller_state = 'Run' if action in ('hold', 'stop') else 'Idle'
+    if fault == 'mpg':
+        tool.grbl._grbl_mpg_owned = True
+    elif fault == 'dirty':
+        tool.grbl._grbl_stream_dirty = True
+    elif fault == 'tool_busy':
+        assert tool.grbl._grbl_reserve('stream', motion=True)
+        tool.grbl._grbl_tool_change_pending = tool.grbl._grbl_tool_command_busy = True
+        tool.grbl._controller_state = 'Tool'
+    if fault == 'held_jog':     # a jog that the adapter itself runs (E-Cut): its cancel is not confirmed
+        assert tool.grbl._grbl_reserve('continuous jog', motion=True)
+        fake.stop_jog = MagicMock(side_effect=OSError('not confirmed'))
+        tool._continuous_jog, tool._native_jog, tool._continuous_jog_timer = (fake, MagicMock()), None, MagicMock()
+    elif action in ('hold', 'stop'):      # GRBL ignores '!' in a home cycle: there only the reset byte stops it
+        assert tool.grbl._grbl_reserve('home' if fault == 'reset_lost' else 'stream', motion=True)
+    if action == 'jog':     # the jog takes its step from the approval
+        ui = tool.ui
+        for name, value in (('controller_combo', 'virtual_grbl'), ('connection_combo', 'serial'),
+                            ('com_list_combo', 'COM9'), ('baudrates_list_combo', '115200'),
+                            ('network_host_entry', 'localhost'), ('network_port_entry', 23)):
+            widget = getattr(ui, name)
+            widget.get_value.return_value = widget.currentText.return_value = value
+            widget.currentData.return_value = value
+    dispatch = native_machine_client(tool, monkeypatch, ask=action == 'jog')[0]
+    if fault == 'port':
+        def broken(data):
+            raise serial.SerialException('write failed')
+
+        fake.write = broken
+    elif fault == 'reset_lost':
+        write = fake.write
+
+        def no_reset(data):
+            if bytes(data) == b'\x18':
+                raise serial.SerialException('write failed')
+            return write(data)
+
+        fake.write = no_reset
+    args = dict(direction='xplus', step_mm=1) if action == 'jog' else dict(job='job') if action == 'start' else {}
+
+    answer = dispatch(action, **args)
+
+    sent = dict(jog=b'$J=', hold=b'!', stop=b'!', start=b'G1 X02.000')[action]
+    if fault is None:
+        assert answer['status'] == 'ok', answer
+        assert any(sent in data for data in fake.written)
+    else:
+        assert answer['status'] == 'error', answer
+        if fault not in ('held_jog', 'reset_lost'):     # those send a feed hold nevertheless
+            assert not any(sent in data for data in fake.written)
+        if action in ('hold', 'stop'):
+            assert 'can still move' in answer['message']
+
+
+@pytest.mark.parametrize('action', ['hold', 'stop'])
+@pytest.mark.parametrize('case', ['simulation', 'disconnected', 'permission'])
+def test_machine_hold_stop_names_the_emergency_stop_only_for_a_lost_byte(action, case, monkeypatch):
+    from grbl_stream_helpers import make_stream_tool, FakeGrbl, gcode
+
+    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    fake = FakeGrbl()
+    tool = make_stream_tool(fake, source=gcode(3))
+    tool.app.app_units, tool.app.decimals = 'MM', 3
+    tool.grbl._controller_state = 'Run'
+    if case == 'permission':
+        assert tool.grbl._grbl_reserve('stream', motion=True)
+    dispatch, client = native_machine_client(tool, monkeypatch)
+    dialog = None
+    if case in ('simulation', 'disconnected'):
+        tool.grbl.grbl_ser_port, tool.grbl._grbl_connected, tool.grbl._controller_state = None, False, None
+    if case == 'simulation':
+        dialog = tool._simulation = MagicMock()
+        dialog.running, dialog.controller.paused = True, False
+    elif case == 'permission':
+        client.runner.permissions['machine'] = False
+
+    answer = dispatch(action)
+
+    if case == 'simulation':
+        assert answer['status'] == 'ok', answer
+        (dialog.pause_resume if action == 'hold' else dialog.stop).assert_called_once_with()
+    else:
+        assert answer['status'] == 'error', answer
+        assert 'can still move' not in answer['message']
+    assert b'!' not in fake.written and b'\x18' not in fake.written
+
+
+@pytest.mark.parametrize('wait', ['plate_question', 'preparation'])
+@pytest.mark.parametrize('change', ['none', 'permission', 'owner'])
+def test_machine_resume_writes_only_while_it_is_still_approved(wait, change, monkeypatch):
+    from test_sender_rules import PLATE_REMOVABLE, coolant_pause, coolant_program, in_job, tool_setup
+
+    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    if wait == 'plate_question':
+        tool, fake = tool_setup(PLATE_REMOVABLE)
+        in_job(tool, fake, 'Hold')
+        first_byte = b'~'
+    else:
+        tool, fake = coolant_pause(coolant_program(''))
+        first_byte = b'X30\n'
+    dispatch, client = native_machine_client(tool, monkeypatch)
+
+    def the_wait():
+        # a minute passes: a late but unchanged approval is still good
+        monkeypatch.setattr(time, 'monotonic', lambda real=time.monotonic: real() + 60)
+        if change == 'permission':
+            client.runner.permissions['machine'] = False
+        elif change == 'owner':
+            client.app.automation = object()
+
+    if wait == 'plate_question':
+        tool._plate_removed_ok = lambda: the_wait() or True
+    else:
+        prepare = tool._prepare_tool_resume
+
+        def slow_prepare(*args):
+            prepared = prepare(*args)
+            the_wait()
+            return prepared
+
+        tool._prepare_tool_resume = slow_prepare
+    start = len(fake.written)
+
+    answer = dispatch('resume')
+
+    assert (first_byte in fake.written[start:]) is (change == 'none'), answer
+    if wait == 'plate_question':
+        assert answer['status'] == ('ok' if change == 'none' else 'error')

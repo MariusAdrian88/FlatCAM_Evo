@@ -75,6 +75,7 @@ def split_arcs(lines, units, arc_segment, decimals=4, initial=None):
         split (plane, frame or position not known); they stay in new_lines as they are.
     """
     state = new_levelling_state(arc_segment=arc_segment, units=units)
+    state['numbered'] = True    # an N numbered arc is split too
     segments = {}
     job_units = state['units']
     if job_units is not None:
@@ -106,6 +107,8 @@ def split_arcs(lines, units, arc_segment, decimals=4, initial=None):
         text = level_gcode_line(_controller_code(line), state, lambda x, y: 0.0, places)
         # a work coordinate system makes the position unknown until absolute words set it; no map belongs to it
         state['home_wcs'] = state['wcs']
+        # an origin write (G92, G10) makes its axes unknown; absolute words set them in the new frame
+        state['shifted'] = state['distorted']
         if state['arcs_split'] > split_before:
             pieces = text.split('\n')
             out.extend(pieces)

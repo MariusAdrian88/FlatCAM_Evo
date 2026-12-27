@@ -20,6 +20,7 @@ SenderLevelling and PluginLevelling. The hooks are at the end of the class.
 import contextlib
 import math
 import random
+import re
 import sys
 import threading
 import functools
@@ -404,6 +405,10 @@ class LevellingEngine:
         if strict:
             from appPlugins.Common.gcode_segment import ambiguous_block, _words, _COMMENT_RE
 
+            # GRBL reads lower case as upper case; the levelling and the split do not. Comments stay.
+            sources = {tooluid: re.sub(r'(\([^)\n]*\)|;.*)|[^(;]+', lambda m: m[1] or m[0].upper(), text)
+                       for tooluid, text in sources.items()}
+
             for source in sources.values():
                 for line in source.splitlines():
                     if ambiguous_block(_words(_COMMENT_RE.sub(' ', line).split(';', 1)[0])):
@@ -420,13 +425,19 @@ class LevellingEngine:
             state['max_cut'] = min(state['max_cut'], cell)
 
         # Level first and split only if a move is too long: most jobs have short moves and pay nothing.
+        source_lines = [line for text in sources.values() for line in text.splitlines()]
         fresh_state = dict(state)
         for is_split in (False, True):
             result = {}
+            read = []
             for tooluid, tool_gcode in sources.items():
                 new_lines = []
                 for line in tool_gcode.splitlines():
                     new_lines.append(self.autolevell_gcode_line(line, state))
+                    read.append(line)
+                    if 'stored_offset' in state and 'stored_nth' not in state:
+                        # the split changes the line numbers, not which of the equal lines it is
+                        state['stored_nth'] = read.count(line)
                     if 'long_cut' in state:
                         break
                 if 'long_cut' in state:
@@ -460,6 +471,16 @@ class LevellingEngine:
                     ', '.join('%s %d' % (name, count) for name, count in counts if count > 0))
                     + (zero_note if state['cycles'] else ''))
                 return None
+
+        if strict and state.get('stored_offset'):
+            found = [index for index, line in enumerate(source_lines) if line == state['stored_offset']]
+            index = found[state['stored_nth'] - 1]
+            # a job of the Sender gives the line numbers of the user's program
+            numbers = getattr(target_obj, 'line_numbers', None)
+            self.app.inform.emit('[ERROR_NOTCL] %s' % (
+                _("A work offset is set from a height-compensated Z (line %d). "
+                  "Add a G0 Z retract before this line.") % (numbers[index] if numbers else index + 1)))
+            return None
 
         if state.get('unsafe_rapid'):
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (

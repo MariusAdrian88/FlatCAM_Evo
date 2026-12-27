@@ -1159,8 +1159,16 @@ def test_a_axis_move():
     identity = parse_grbl_identity('\n'.join(engine.execute_line('$I')))
     assert grbl_capabilities(identity)['axes'] == 'XYZA'
     assert engine.execute_line('$13=1') == ['ok']
-    assert '|MPos:0.394,0.000,0.000,5.000|' in engine.status_report()   # A stays in degrees
+    engine.execute_line('G10 L2 P2 X-10 A5')
+    engine.execute_line('G43.1 Z10')
+    # GRBL prints inches with 4 decimals; A stays in degrees
+    status = engine.status_report()
+    assert '|MPos:0.3937,0.0000,0.0000,5.000|' in status and '|WCO:0.0000,0.0000,0.3937,0.000|' in status
+    rows = engine.execute_line('$#')
+    assert {'[G55:-0.3937,0.0000,0.0000,5.000]', '[TLO:0.3937]', '[PRB:0.0000,0.0000,0.0000,0.000:0]'} <= set(rows)
     assert engine.execute_line('$13=0') == ['ok']
+    assert {'[G55:-10.000,0.000,0.000,5.000]', '[TLO:10.000]'} <= set(engine.execute_line('$#'))
+    engine.execute_line('G49')
     engine.execute_line('G92 A0')
     assert '|WCO:0.000,0.000,0.000,5.000|' in engine.status_report()
     api.config.axes[3].enabled = False
@@ -1626,3 +1634,31 @@ def test_an_unclosed_comment_stays_refused():
     with pytest.raises(GcodeError):
         engine.execute_line('G0 X1 (a;b')
     assert api.position_mm[0] == 0
+
+
+@pytest.mark.parametrize('job', [False, True])
+def test_a_settings_file_that_cannot_be_written_does_not_stop_the_work(tmp_path, job):
+    module = importlib.import_module('appPlugins.Common.ecut.ecut_gcode_engine')
+    path = tmp_path / 'ecut.json'
+    api = pwm_api()
+    engine = module.EcutGcodeEngine(api, path)
+    told = []
+    engine.on_save_failed = told.append
+    lines = ['G10 L2 P1 X-1', 'G0 X1', 'G0 X2']
+    lock = tmp_path / 'ecut.json.tmp'
+    lock.mkdir()                                     # every write of the file fails now
+    if job:
+        engine.execute_program(engine.prepare_program(lines))
+    else:
+        assert [engine.execute_line(line) for line in lines] == [['ok']] * 3
+    assert api.position_mm[0] == pytest.approx(1, abs=.01)
+    assert len(told) == 1                            # told at once, not with a reply that a drain can drop
+    engine.execute_line('G0 X3')
+    assert len(told) == 1
+    lock.rmdir()
+    engine.execute_line('G0 X2')                     # the next save writes what is in memory
+    assert module.EcutGcodeEngine(pwm_api(), path).execute_line('$#')[0].startswith('[G54:-1.000,')
+    assert len(told) == 1
+    lock.mkdir()
+    engine.execute_line('$10=0')
+    assert len(told) == 2                            # a new failure is told again

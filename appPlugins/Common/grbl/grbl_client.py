@@ -45,6 +45,7 @@ from appPlugins.Common.grbl.grbl_protocol import (
     GRBL_RX_BUFFER,
     GRBL_MAX_LINE,
 )
+from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
 from appPlugins.Common.grbl.grbl_messages import code_text
 from appPlugins.Common.levelling_interp import match_nearest_point
 
@@ -300,8 +301,9 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
         `ok` of the internal sync line G4 P0 came (it is no job line: no progress, no on_line; after an
         M6 line it goes out when the tool change flow has ended). The wait is no stall.
     :param on_step_wait: callable(line index), 1 time per line, when the stream waits for a token.
-    :param spindle_command: callable() -> a queued spindle-only command or None. Sent in order by this
-        reader, with normal receive-buffer accounting, but never counted as source progress.
+    :param spindle_command: callable() -> a queued spindle-only command, (command, guard) or None. Sent in order by
+        this reader, with normal receive-buffer accounting, but never counted as source progress. A write that the
+        guard refuses sends nothing: `on_line` tells the operator and the job goes on.
     :param host_tool_change: True (not in check mode): an M6 line is not written. The stream waits until nothing
         is in flight and an Idle report came after the last acknowledgement (no stall), counts the M6 line and an
         M0-only line that follows it as done, and returns 'tool_change' with 'index' (the next line).
@@ -348,6 +350,7 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
     manual_command = None
     manual_deadline = None
     pending_spindle = None
+    pending_guard = None    # the approval of pending_spindle, checked at its write
     reset_pending = False   # grblHAL check mode: the empty line that did not fit with its job line
     control = write if write_control is None else write_control
     state_unreadable = False    # check mode: no job line until a report shows Check again
@@ -380,21 +383,34 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
         if (not buf and spindle_command is not None and not check_mode and not tool_wait and tool_index is None
                 and manual_command is None and not sync_inflight and pending_spindle is None):
             pending_spindle = spindle_command()
+            pending_guard = None
+            if isinstance(pending_spindle, tuple):
+                pending_spindle, pending_guard = pending_spindle
         if not buf and pending_spindle is not None:
             if validate_stream_lines([pending_spindle], rx_size, max_line) is not None:
                 return result('error', command=pending_spindle, last_text='Spindle command is too long.')
             data = (pending_spindle + '\n').encode('utf-8')
             if used + len(data) <= rx_size:
+                refusals = []   # the reason of the guard, for the operator
+
+                def checked():
+                    refusals.append(pending_guard())
+                    return refusals[-1]
+
                 try:
-                    status = write(data)
+                    status = write(data, guard=checked) if pending_guard is not None else write(data)
                 except (serial.SerialException, OSError):
                     return result('port_error')
-                if status != 'ok':
+                if status == 'refused':
+                    if on_line is not None:
+                        on_line(_('Not sent: %s. %s') % (pending_spindle, refusals[-1]))
+                elif status != 'ok':
                     return result(status)
-                in_flight.append((-1, len(data), pending_spindle))
-                used += len(data)
-                if on_line is not None:
-                    on_line(pending_spindle)
+                else:
+                    in_flight.append((-1, len(data), pending_spindle))
+                    used += len(data)
+                    if on_line is not None:
+                        on_line(pending_spindle)
                 pending_spindle = None
         if (not buf and done == total and not in_flight and tool_index is None and not tool_wait
                 and manual_command is None and pending_spindle is None and not reset_pending):
@@ -826,6 +842,14 @@ class _GrblOperation:
         # first job line; None: the job sets its modes itself
         self.live_start = None
         self.job_inputs = None
+        # stream: the count of the stop requests before the drain of its first line
+        self.stops_before_stream = None
+        # a hold or jog cancel kept a command or the first job line back
+        self.held_write = False
+        # why the guard of a write refused it: nothing was written, so it is no controller error
+        self.guard_refused = None
+        # the text for a Home or Check that the startup lines refused, if it has a specific reason
+        self.startup_refusal = None
 
 
 def list_serial_ports():
@@ -879,6 +903,8 @@ class GrblClient:
         # serial session: 1 operation that reads GRBL replies at a time
         # not reentrant: _grbl_read_more_locked frees it for the read; GUI code runs after the lock is released
         self._grbl_op_lock = threading.Lock()
+        # counts the requested hold, jog cancel, door and reset bytes: a command that waits for one is not written
+        self._grbl_stop_requests = 0
         # A reset receive boundary must not overlap a blocking read from an old operation.
         self._grbl_receive_lock = threading.RLock()
         self._grbl_op = None
@@ -1434,6 +1460,7 @@ class GrblClient:
 
         A partial line is read to its end (up to 0.5 s) before it is classified. A reply that is
         still pending from an earlier command gets 1 s to arrive; it is consumed, never reused.
+        A long read gives the lock away every 10 ms, as _grbl_read_more_locked does.
 
         :param observe: True for the status monitor: a known Alarm report is not a new alarm (see
             _grbl_failure_locked), and a reply that is still pending does not stop the status request
@@ -1444,14 +1471,15 @@ class GrblClient:
             self._grbl_rx_buffer = b''
             self._grbl_reply_pending = False
         partial_until = pending_until = None
-        reads_left = 1024
         bytes_left = 65536
         while True:
             try:
-                # socket:// reports readability (0/1), not the number of queued bytes.
-                # Refuse the write if the peer never goes quiet or makes no progress.
+                # socket:// reports readability (0/1), not the number of queued bytes: limit the bytes and
+                # the time, not the reads. Refuse the write if the peer never goes quiet or makes no progress.
+                quiet_until = time.monotonic() + 0.5
+                yield_at = time.monotonic() + 0.01
                 while (waiting := port.in_waiting):
-                    if not reads_left or waiting > bytes_left:
+                    if waiting > bytes_left or time.monotonic() >= quiet_until:
                         self._grbl_failure_locked(op, 'timeout')
                         return '', 'timeout'
                     chunk = port.read(waiting)
@@ -1459,8 +1487,17 @@ class GrblClient:
                         self._grbl_failure_locked(op, 'timeout')
                         return '', 'timeout'
                     self._grbl_rx_buffer += chunk
-                    reads_left -= 1
                     bytes_left -= len(chunk)
+                    if time.monotonic() >= yield_at:
+                        # Hold, Stop and E-Stop need this lock: a real-time byte never waits for the read
+                        self._grbl_op_lock.release()
+                        try:
+                            time.sleep(0.001)
+                        finally:
+                            self._grbl_op_lock.acquire()
+                        if not self._grbl_active_locked(op, port):
+                            return '', 'cancelled'
+                        yield_at = time.monotonic() + 0.01
             except (serial.SerialException, OSError) as err:
                 self.app.log.error("GrblClient._grbl_prepare_locked() -> %s" % str(err))
                 self._grbl_failure_locked(op, 'port_error')
@@ -1525,10 +1562,15 @@ class GrblClient:
             with self._grbl_op_lock:
                 if not self._grbl_active_locked(op):
                     return False
-            if op.name == 'stream' and not self.host.service_stream_spindle(op):
-                with self._grbl_op_lock:
-                    self._grbl_failure_locked(op, 'error')
-                return False
+            if op.name == 'stream':
+                op.guard_refused = None
+                if not self.host.service_stream_spindle(op):
+                    if op.guard_refused is None:
+                        with self._grbl_op_lock:
+                            self._grbl_failure_locked(op, 'error')
+                        return False
+                    # nothing was written: the approval of the spindle command ended
+                    self.app.inform.emit('[ERROR_NOTCL] %s' % op.guard_refused)
             state = parse_grbl_status_state(self._grbl_query_status(op))
             with self._grbl_op_lock:
                 if not self._grbl_active_locked(op):
@@ -1561,6 +1603,8 @@ class GrblClient:
 
         :return: True if the byte was written.
         """
+        if data in (b'!', b'\x85', b'\x84', b'\x18'):
+            self._grbl_stop_requests += 1
         if self.host.simulation_open() or not self._grbl_port_ready():
             return False
         return self._grbl_write_physical_locked(data)
@@ -1640,6 +1684,7 @@ class GrblClient:
             status: 'ok', 'error', 'timeout', 'cancelled' or 'port_error'.
         """
         cmd = command.strip()
+        stops = self._grbl_stop_requests     # before the startup check, which is a part of this command
         if not callable(getattr(op.port, 'prepare_program', None)):
             system = self._grbl_startup_command(cmd)
             # Stock GRBL reads the slot with read_float, including signed and fractional indices.
@@ -1651,9 +1696,15 @@ class GrblClient:
                 self._grbl_check_startup_verified = None
             if system == '$C' or HOMING_LINE_RE.fullmatch(system):
                 op.startup_refused = False
-                if not self._grbl_verify_startup(op):
+                op.startup_refusal = None
+                # In Check, $C leaves it: GRBL resets, and the spindle stops before the startup lines run.
+                if not self._grbl_verify_startup(op, spindle_runs=system != '$C' or self._controller_state != 'Check'):
+                    if op.cancel.is_set():
+                        return '', 'cancelled'
                     op.startup_refused = True
-                    return _("Startup blocks are unsafe or could not be verified. No Home or Check command was sent."), 'error'
+                    reason = op.startup_refusal or _(
+                        "Startup blocks are unsafe or could not be verified. No Home or Check command was sent.")
+                    return reason, 'error'
         if (self._grbl_caps or {}).get('probe') is False and re.search(
                 r'G\s*38\.[2345](?!\d)', cmd, re.IGNORECASE):
             return _("The controller has no probe input. Probing is unavailable."), 'error'
@@ -1683,7 +1734,15 @@ class GrblClient:
             if guard is not None:
                 reason = guard()
                 if isinstance(reason, str) and reason:
+                    op.guard_refused = reason
                     return reason, 'error'
+            # The preparation gives the lock away. After a hold that came then, the controller is in Hold and would
+            # keep the command until the next Resume, which must not start it (after a jog cancel it is Idle and
+            # would run the command at once). A spindle or coolant stop is always written.
+            if op.motion and stops != self._grbl_stop_requests and cmd.upper() not in ('M5', 'M9'):
+                op.held_write = True
+                op.cancel.set()
+                return '', 'cancelled'
             try:
                 self._grbl_reply_pending = True
                 self._grbl_stale_notified = False
@@ -2067,12 +2126,18 @@ class GrblClient:
             'G0', 'G00', 'G1', 'G01', 'G61', 'G17', 'G18', 'G19', 'G20', 'G21', 'G40', 'G49', 'G54', 'G55', 'G56', 'G57', 'G58', 'G59',
             'G80', 'G90', 'G91', 'G93', 'G94', 'M5', 'M9') for word in words)
 
-    def _grbl_verify_startup(self, op):
+    def _grbl_verify_startup(self, op, spindle_runs=False):
         """Read resident $N blocks, never write/clear them. This qualifies the GRBL $N interface only,
-        not vendor boot macros or grblHAL plugins outside that interface."""
+        not vendor boot macros or grblHAL plugins outside that interface.
+
+        :param spindle_runs: True before a Home or Check, which keep a running spindle: an S word of a
+            startup line would change its speed, so it needs a confirmed M5 then. False for a connect and
+            for the exit from Check, which must not be held up by the spindle."""
         if callable(getattr(op.port, 'prepare_program', None)):
             return True                     # E-Cut has no GRBL startup-block execution
         text, status = self._grbl_transact(op, '$N', timeout=5.0, echo=False)
+        if status == 'cancelled':
+            return False                    # nothing is wrong with the startup lines
         blocks = {}
         valid = status == 'ok'
         for line in text.splitlines():
@@ -2090,8 +2155,17 @@ class GrblClient:
             self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                 "Startup policy could not be verified: $N must report benign modal/output-off blocks only. "
                 "No stored configuration was changed. Vendor boot scripts and grblHAL plugins require separate qualification."))
-        else:
-            op.startup_verified = (op.port, self._grbl_safety_generation)
+            return valid
+        speed = next((n for n, line in blocks.items() if 'S' in self._grbl_startup_command(line)), None)
+        if spindle_runs and speed is not None:
+            text, status = self._grbl_transact(op, '$G', timeout=5.0, echo=False)
+            if status != 'ok':
+                return False
+            if not spindle_reported_off(text):
+                op.startup_refusal = _("Stop the spindle first: the startup line $N%d sets a spindle speed.") % speed
+                self.app.inform.emit('[ERROR_NOTCL] %s' % op.startup_refusal)
+                return False
+        op.startup_verified = (op.port, self._grbl_safety_generation)
         return valid
 
     def _grbl_exit_check_mode(self, op):
@@ -2142,6 +2216,14 @@ class GrblClient:
                 return 'alarm'
             self._grbl_failure_locked(op, 'probe_invalid')
             return 'failed'
+
+    @staticmethod
+    def _grbl_probe_retract(op, mm_scale):
+        """
+        The retract that the port does by itself after a probe contact, in job units. 0 for a serial controller:
+        there the tool stays where it stopped.
+        """
+        return op.port.probe_retract_mm * mm_scale if isinstance(op.port, EcutSenderPort) else 0.0
 
     def _grbl_probe_run(self, op, context, points, tol, travel_z, depth, probe_fr, units_cmd, probe_timeout,
                         commanded=None, calibration=None):
@@ -2234,8 +2316,11 @@ class GrblClient:
         def check_contact(stopped_z, height, command, text):
             # Deceleration may carry the tool past the contact, further down, but
             # stopping above the reported contact (past one report/motor step) is
-            # not the position the PRB record claims.
-            if stopped_z > height + resolution + motor_limits[2] + 1e-9:
+            # not the position the PRB record claims. The E-Cut adapter lifts the
+            # tool itself: there it stands from the contact up to that retract.
+            tolerance = resolution + motor_limits[2] + 1e-9
+            if (stopped_z > height + auto_retract + tolerance or
+                    (auto_retract and stopped_z < height - tolerance)):
                 raise _GrblProbeAbort(command, text, 'probe_invalid')
 
         def check_frame(expected=(None, None, None), release=False):
@@ -2283,6 +2368,7 @@ class GrblClient:
             mm_scale = grbl_report_scale(context.units, False)
             # Contact depth slack is not a blanket clearance tolerance.
             slack = 0.02 * mm_scale
+            auto_retract = self._grbl_probe_retract(op, mm_scale)
             motor_limits = motor_rounding(settings)
             start = work_position(status)
             if start is not None and start[2] * scale <= depth:
@@ -2343,24 +2429,31 @@ class GrblClient:
                             'Contact or precision retract is outside the depth/clearance limits.'), 'probe_invalid')
                     stopped_z = check_frame((x, y, None), release=True)
                     check_contact(stopped_z, height, probe_cmd, text)
-                    if stopped_z >= retract_z:
+                    if stopped_z >= retract_z and not auto_retract:
                         raise _GrblProbeAbort('?', _('Precision retract would not lift Z.'), 'probe_invalid')
-                    # PRB is machine position in report units. height is already
-                    # converted to the active work frame and job units. Stay G90
-                    # so every normal/error recovery lift uses the same frame.
-                    step('G0 Z{0:.4f}'.format(retract_z))
-                    step('G4 P0', timeout=120.0)
-                    check_frame((x, y, retract_z))
-                    if check_release((x, y, retract_z)) <= height:
+                    if stopped_z < retract_z:
+                        # PRB is machine position in report units. height is already
+                        # converted to the active work frame and job units. Stay G90
+                        # so every normal/error recovery lift uses the same frame.
+                        step('G0 Z{0:.4f}'.format(retract_z))
+                        step('G4 P0', timeout=120.0)
+                        check_frame((x, y, retract_z))
+                        fine_start, expected = retract_z, (x, y, retract_z)
+                    else:
+                        # the adapter lifted higher already: do not move back towards the board
+                        fine_start, expected = stopped_z, (x, y, None)
+                    if check_release(expected) <= height:
                         raise _GrblProbeAbort('?', _('Precision retract did not lift Z.'), 'probe_invalid')
                     fine_cmd = 'G38.2 Z{0:.4f} F{1:.4f}'.format(depth, fine_feed)
-                    text = step(fine_cmd, timeout=probe_timeout_s(retract_z, depth, fine_feed))
+                    text = step(fine_cmd, timeout=probe_timeout_s(fine_start, depth, fine_feed))
                     height = self._al_check_probe_reply(fine_cmd, text, key, work_points, tol, offset, scale)
                     if not depth <= height < retract_z:
                         raise _GrblProbeAbort(fine_cmd, text, 'probe_invalid')
                 stopped_z = check_frame((x, y, None), release=True)
                 check_contact(stopped_z, height, fine_cmd if precision else probe_cmd, text)
-                if stopped_z >= round(travel_z, 4):
+                # The adapter's retract ends at the probe start at the latest: then the lift has no length.
+                if (stopped_z > round(travel_z, 4) + resolution + motor_limits[2] + 1e-9 if auto_retract
+                        else stopped_z >= round(travel_z, 4)):
                     raise _GrblProbeAbort('?', _('Retract would not lift Z.'), 'probe_invalid')
                 step('G0 Z{0:.4f}'.format(travel_z))
                 check_release(clearance)
@@ -2550,6 +2643,7 @@ class GrblClient:
             scale = grbl_report_scale(units, report_setting == 1.0)
             motor_limits = motor_rounding(settings)
             resolution = (0.0001 if report_setting == 1.0 else 0.001) * scale
+            auto_retract = self._grbl_probe_retract(op, grbl_report_scale(units, False))
 
             # Keep the supported modal state that the probe forces, and restore it after the run.
             original_gc = step('$G')
@@ -2601,6 +2695,9 @@ class GrblClient:
                 self._emit_edge_probe_result(dict(evidence, kind='failed'))
                 return False
 
+            # Where the next probe starts. The return move has 4 decimals, so GRBL ends at most some steps
+            # from `start`: the PRB record is compared with the position proven after the return.
+            pose = start
             for index, direction in enumerate(directions):
                 axis = direction[0]
                 sign = 1.0 if direction.endswith('plus') else -1.0
@@ -2608,18 +2705,21 @@ class GrblClient:
                 target = primary_start + sign * distance
                 command = 'G38.2 %s%.4f F%.4f' % (axis.upper(), target, feed)
                 text = step(command, timeout=probe_timeout)
-                position = self._al_check_axis_probe_reply(
-                    command, text, direction, start, distance, offset, scale, report_setting == 1.0)
                 primary_axis = 0 if axis == 'x' else 1
+                held = list(pose)
+                held[primary_axis] = start[primary_axis]
+                position = self._al_check_axis_probe_reply(
+                    command, text, direction, held, distance, offset, scale, report_setting == 1.0)
                 expected = [None, None, None]
                 expected[1 - primary_axis] = start[1 - primary_axis]
                 expected[2] = start[2]
                 stopped = check_frame(True, tuple(expected))
                 # Deceleration may carry the probe past the contact, further along
                 # the approach, but not back behind it (past one report/motor step).
-                if ((stopped[primary_axis] - primary_start) * sign
-                        < (position[primary_axis] - primary_start) * sign
-                        - (resolution + motor_limits[primary_axis] + 1e-9)):
+                # The E-Cut adapter backs off itself: there up to that retract behind.
+                beyond = (stopped[primary_axis] - position[primary_axis]) * sign
+                tolerance = resolution + motor_limits[primary_axis] + 1e-9
+                if beyond < -(auto_retract + tolerance) or (auto_retract and beyond > tolerance):
                     raise _GrblProbeAbort(command, text, 'probe_invalid')
                 staged[direction] = position
 
@@ -2659,7 +2759,7 @@ class GrblClient:
                     check_frame(False, (start[0], start[1], travel_z))
                     step('G0 Z%.4f' % start[2])
                     step('G4 P0', timeout=120.0)
-                    check_frame(False, start)
+                    pose = check_frame(False, start)
             with self._grbl_op_lock:
                 if not self._grbl_active_locked(op) or self._grbl_safety_generation != op.safety_generation:
                     raise _GrblProbeAbort('G4 P0', '', 'cancelled')

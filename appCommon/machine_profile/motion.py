@@ -47,6 +47,13 @@ PROBES = frozenset((38.2, 38.3, 38.4, 38.5))
 HEIDENHAIN_ENVELOPE_RE = re.compile(r'^\s*%[^*]*?\bG7([01])\s*\*\s*$', re.IGNORECASE)
 # the motion mode of the record of a program that sets spindle speeds but has no move
 SPINDLE_ONLY = 'spindle only'
+# half of the last digit of a position report in inch ($13=1: 4 decimals), in mm
+INCH_REPORT_ERROR = 0.5e-4 * MM_PER_IN
+# motion that the check cannot see: an O-word subprogram call, or a G word built from an expression
+HIDDEN_MOTION_RE = re.compile(r'^\s*(?:N\s*\d+\s*)?O.*CALL|G\s*[#\[]')
+# G words outside the supported set that move nothing: any other unknown G word can move the machine
+STILL_G = frozenset((7.0, 8.0, 9.0, 15.0, 16.0, 22.0, 23.0, 28.1, 30.1, 43.2, 50.0, 50.1, 51.0, 51.1, 52.0, 61.1,
+                     67.0, 68.0, 69.0, 70.0, 71.0, 92.2, 92.3, 96.0, 97.0, 98.0, 99.0))
 FEED_MODE_REASONS = {'G93': 'G93 inverse time feed is not verified',
                      'G95': 'G95 feed per revolution is not verified'}
 SUPPORTED = frozenset((0.0, 1.0, 2.0, 3.0, 4.0, 10.0, 17.0, 18.0, 19.0, 20.0, 21.0, 28.0, 30.0, 43.1, 49.0, 53.0,
@@ -200,6 +207,17 @@ def _grbl_number(word, limit):
     return -value if word.startswith('-') else value
 
 
+def _inch_report(setup: Setup) -> bool:
+    """A report has 3 decimals in mm and 4 in inch: a controller value between the mm steps was read in inch."""
+    if setup.source != 'controller':
+        return False
+    if setup.report_inches is not None:
+        return setup.report_inches      # $13 was read: no need to guess from the values
+    points = list((setup.wcs_offsets or {}).values()) + [setup.g92, setup.start, (setup.tlo,), setup.tlo_xy]
+    return any(abs(v * 1000 - round(v * 1000)) > 1e-6 and abs(v / MM_PER_IN * 1e4 - round(v / MM_PER_IN * 1e4)) < 1e-6
+               for p in points if p is not None for v in p if v is not None)
+
+
 class _Interpreter:
     def __init__(self, setup: Setup, controller_math=False):
         self.setup = setup
@@ -214,6 +232,9 @@ class _Interpreter:
         self.s = _State(setup, numeric=self.numeric)
         self.truncated = False
         self.grbl_xy = None
+        self.report_error = INCH_REPORT_ERROR if _inch_report(setup) else 0.0
+        # the line of the last block with hidden motion that no move follows
+        self.hidden_line = None
 
     # ------------------------------------------------------------ lexer
     def run(self, text: str) -> List[MotionRecord]:
@@ -282,6 +303,11 @@ class _Interpreter:
                 w = tuple(self.s.w)
                 self.records.append(MotionRecord(line=events[0][0], block='', start_w=w, end_w=w,
                                                  frame=self.s.frame(), motion_mode=SPINDLE_ONLY, s_events=events))
+        # a call or a macro after the last move can move the machine: its reason needs a record without a move
+        if self.hidden_line is not None:
+            w = tuple(self.s.w)
+            self.records.append(MotionRecord(line=self.hidden_line, block='', start_w=w, end_w=w, frame=self.s.frame(),
+                                             unverified_reason='; '.join(dict.fromkeys(self.s.pending))))
         return self.records
 
     def _comment(self, up: str):
@@ -300,6 +326,8 @@ class _Interpreter:
         s = self.s
         g, mcodes, vals, ax = [], [], {}, {}
         first_block, s.started = not s.started, True
+        if HIDDEN_MOTION_RE.search(code):
+            self.hidden_line = number
         # G64 P Q set the path tolerance, they move nothing
         path_mode = any(letter == 'G' and round(v, 2) == 64.0 for letter, v in words)
         for letter, v in words:
@@ -349,6 +377,9 @@ class _Interpreter:
         if 'T' in vals:
             s.tool_next = int(vals['T'])
         for mc in mcodes:
+            # macro and subprogram calls: G65/G66 are in the unknown G words below
+            if mc in (98, 198):
+                self.hidden_line = number
             if mc == 6:
                 if s.tool_next is None:
                     s.pending.append('M6 without a T word')
@@ -426,6 +457,8 @@ class _Interpreter:
                 s.pending.append('G43 uses the tool table (not verified)')
             else:
                 s.pending.append('word %s is outside the supported set' % _label(x))
+                if x not in STILL_G:
+                    self.hidden_line = number
 
         # the F word is in the units of its block: a G20/G21 of the same block applies first
         if 'F' in vals:
@@ -751,6 +784,8 @@ class _Interpreter:
         s_events, s.s_events = tuple(s.s_events), []
         reasons = list(reasons) + s.pending + list(s.sticky.values())
         s.pending = []
+        # this move takes the reasons, those of hidden motion before it included
+        self.hidden_line = None
         sm = _complete(start_m)
         em = _complete(end_m) if end_m is not None else None
         if sm is None:
@@ -765,13 +800,18 @@ class _Interpreter:
             rounding_error = 0.0
         # an unknown (None) or other feed mode: the F value can not be compared with a limit in mm/min
         feed = s.feed if s.feed_mode == 'G94' else None
+        # each reported offset that is in use adds its own rounding; the position alone counts as one
+        wcs = (s.wcs.get(s.active) if s.active else None) or (0.0, 0.0, 0.0)
+        report_error = tuple(self.report_error * max(1, sum(1 for v in (wcs[a], s.g92[a], s.tlo[a]) if v))
+                             for a in range(3))
         self.records.append(MotionRecord(
             line=number, block=raw.strip(), start_w=tuple(start_w), end_w=tuple(end_w), frame=s.frame(),
             start_m=sm, end_m=em, motion_mode=mode, arc_center=center, arc_direction=direction,
             arc_extent=extent, arc_rounding_error=rounding_error, feed=feed,
             s=s.s_val if s.spindle else None, tool=s.tool, tool_diameter=s.dia,
             unverified_reason='; '.join(dict.fromkeys(reasons)) if reasons else None,
-            end_m_axes=None if end_m is None else tuple(end_m), s_events=s_events, no_xy_motion=no_xy))
+            end_m_axes=None if end_m is None else tuple(end_m), s_events=s_events, no_xy_motion=no_xy,
+            report_error=report_error))
 
 
 PROBES_LABELS = frozenset(_label(x) for x in PROBES)

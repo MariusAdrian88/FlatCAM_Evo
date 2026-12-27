@@ -47,7 +47,7 @@ from appPlugins.ToolGcodeSender.ToolChange import (
 from tests.grbl_stream_helpers import (
     CheckFake, FakeGrbl, ended_how, make_levelled_stream_tool, make_storage, make_stream_tool)
 from tests.test_grbl_job_control import ToolChangeFake as NativeToolFake
-from tests.test_levelling_tool import FakeGrbl as LevellingGrbl
+from tests.test_levelling_tool import FakeGrbl as LevellingGrbl, emitted
 from tests import test_gcode_sender_workflow, test_grbl_toolchange, test_levelling_tool
 from tests.test_grbl_toolchange import (
     ToolChangeFake, ToolPauseFake, options as toolchange_options)
@@ -610,6 +610,49 @@ def test_pendant_resume_survives_a_long_preparation_but_no_change(change):
     tool._on_pendant_request('resume', args, tool._pendant_generation, tool._pendant_session())
     assert (b'X30\n' in fake.written[start:]) is (change is None)
     assert (tool._tool_pause is None) is (change is None)
+    # the program did not change: the refusal must not say that it did
+    assert not any('program or object changed' in text for text in emitted(tool))
+    assert any('refused' in text for text in emitted(tool)) is (change is not None)
+
+
+@pytest.mark.parametrize('state, substate, claims', [('Hold', '0', True), ('Door', '0', True), ('Door', '2', False)])
+def test_resume_claims_success_only_when_the_controller_could_resume(state, substate, claims):
+    fake = FakeGrbl()
+    tool = make_stream_tool(fake)
+    in_job(tool, fake, state)
+    tool._hold_substate = substate
+    tool._on_resume_button()
+    assert b'~' in fake.written
+    assert any('Controller resumed' in text for text in emitted(tool)) is claims
+
+
+def test_a_second_resume_during_the_preparation_claims_nothing():
+    tool, fake = coolant_pause(coolant_program(''))
+    tasks = []
+    tool.app.worker_task.emit.side_effect = tasks.append
+    tool._on_resume_button()
+    tool._on_resume_button()
+    assert not any('Controller resumed' in text for text in emitted(tool))
+    tasks[0]['fcn']()
+    assert b'X30\n' in fake.written
+
+
+@pytest.mark.parametrize('late', [True, False, PermissionError('revoked')], ids=['approved', 'ended', 'revoked'])
+def test_a_spindle_request_after_the_job_is_sent_or_told(late, monkeypatch):
+    fake = FakeGrbl()
+    tool = make_stream_tool(fake)
+    op = tool.grbl._grbl_reserve('stream', motion=True)
+    op.spindle_finished = True
+    later = []
+    monkeypatch.setattr(Sender.QtCore.QTimer, 'singleShot', lambda ms, fn: later.append(fn))
+    approval = MagicMock(side_effect=[True, late, late])
+    approval.transaction_guard = lambda: None
+    assert tool._send_spindle_command('M3 S1000', True, approval_valid=approval)
+    after_the_job = later[0]
+    tool.grbl._grbl_release(op)
+    after_the_job()
+    assert ('M3 S1000' in fake.commands()) is (late is True)
+    assert any('M3 S1000' in text and 'Not sent' in text for text in emitted(tool)) is (late is not True)
 
 
 def test_pendant_resume_tells_that_the_plate_question_took_too_long():
@@ -3080,3 +3123,21 @@ def test_start_from_line_with_a_calibrated_profile_corrects_each_point_once(tmp_
     assert sent[1] == 'G0 Z5.0000'                                          # XY calibration: Z as it was
     assert sent[2] == 'G1 Z0.0000 F100.0000'                                # work Z0 stays 0
     assert sent[3:] == ['G1 X0.2000 Y20.0000', 'G1 X30.1000 Y10.0000']      # the cuts, as a full start sends them
+
+
+@pytest.mark.parametrize('action, age, byte', [
+    ('feed_ov', 0, b'\x91'), ('feed_ov', 60, None), ('hold', 60, b'!'), ('stop', 60, b'!'), ('estop', 60, b'!')])
+def test_pendant_drops_an_old_override_but_never_an_old_stop_or_hold(action, age, byte):
+    fake = FakeGrbl()
+    tool = make_stream_tool(fake)
+    tool._pendant, tool._pendant_data = MagicMock(), {}
+    assert tool.grbl._grbl_reserve('stream', motion=True)
+    fake.state = tool.grbl._controller_state = 'Run'
+
+    tool._on_pendant_request(action, {'value': '+10', 'received': tool._pendant_now() - age},
+                             tool._pendant_generation)
+
+    if byte is None:
+        assert b'\x91' not in fake.written
+    else:
+        assert byte in fake.written

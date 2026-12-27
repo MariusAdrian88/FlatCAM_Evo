@@ -4,12 +4,17 @@ No transport, raw command, console or macro API is exposed here. Native handlers
 retain responsibility for controller checks and asynchronous operation ownership.
 """
 
+import builtins
 from copy import deepcopy
+import gettext
 from math import isfinite
 import time
 
 from appGUI.MachineQuestion import ask_beside_stop
 from appMCP import Approvals
+
+if '_' not in builtins.__dict__:
+    _ = gettext.gettext
 
 
 TOOLS = {}
@@ -149,6 +154,35 @@ def _snapshot(client, sender, action, args):
     return identities, deepcopy(values)
 
 
+class _ResumeApproval:
+    """
+    The guard of a Resume, as the one of the web pendant: the sender asks it before the question about the plate,
+    after it and at the write. No age limit: a slow preparation with no change is still approved.
+    """
+
+    def __init__(self, client, sender):
+        self.client, self.sender = client, sender
+        self.approved = self._session()
+        self.refused = None
+
+    def _session(self):
+        grbl = self.sender.grbl
+        return grbl.grbl_ser_port, grbl._grbl_safety_generation, grbl._start_seq, self.sender.units
+
+    def __call__(self, aged=True):
+        """:return: None, or why nothing may be written. Also called in a worker: no widget is read."""
+        try:
+            _permission(self.client, 'resume')
+            if self.client.app.grbl_sender_tool is not self.sender or self._session() != self.approved:
+                raise PermissionError('The machine session changed.')
+        except PermissionError as exc:
+            if self.refused is None:
+                self.refused = str(exc)
+                self.client.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_('Automation Resume refused'), exc))
+            return str(exc)
+        return None
+
+
 class _SpindleApproval:
     """GUI validation plus a widget-free guard for the last asynchronous write."""
 
@@ -163,8 +197,11 @@ class _SpindleApproval:
         # Cached Python state only. The native operation identity is checked by _grbl_transact;
         # reserving that operation is expected, but Hold and other interruptions are not.
         sender, grbl = self.sender, self.sender.grbl
-        native = tuple(getattr(grbl, key, None) for key in (
-            '_controller_state', '_grbl_motion_blocked', '_grbl_identity_pending', '_grbl_close_pending',
+        state, op = grbl._controller_state, grbl._grbl_op
+        if state == 'Idle' and op is not None and op.name == 'stream':
+            state = 'Run'   # a running job reports Idle in a dwell and between 2 blocks
+        native = (state,) + tuple(getattr(grbl, key, None) for key in (
+            '_grbl_motion_blocked', '_grbl_identity_pending', '_grbl_close_pending',
             '_grbl_reset_pending', '_grbl_recovery', '_grbl_mpg_owned', '_grbl_sd_owned'))
         local = tuple(getattr(sender, key, None) for key in (
             '_grbl_brake_request', '_grbl_stop_phase', '_hold_requested', '_hold_requested_time', '_hold_substate',
@@ -269,14 +306,20 @@ def dispatch(client, name, args):
         elif action == 'stop':
             result = sender.on_stream_stop()
         elif action == 'resume':
-            result = sender._on_resume_button()
+            approval = _ResumeApproval(client, sender)
+            result = sender._on_resume_button(pendant_guard=approval)
+            if result is False and approval.refused:
+                return _error('stale_approval', approval.refused)
         elif action == 'jog':
             result = sender.on_grbl_jog(direction=args['direction'], step=before[1]['step'])
         else:
             approval_valid = _SpindleApproval(client, sender, args)
             result = sender.on_spindle_button(args['enabled'], approval_valid=approval_valid)
         if result is False:
-            return _error('sender_rejected', 'The native sender rejected the action.')
+            message = 'The native sender rejected the action.'
+            if action in ('hold', 'stop') and sender.stop_not_sent:
+                message += ' The machine can still move: use its emergency stop.'
+            return _error('sender_rejected', message)
         return dict(status='ok', action=action, requested=True, completed=False)
     except PermissionError as exc:
         return _error('permission_denied', str(exc))

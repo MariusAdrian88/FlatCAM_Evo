@@ -396,7 +396,7 @@ Settings need an idle controller, check mode off, and no pending tool change (co
 | `$10` | 1 = report `MPos`, 0 = `WPos` (default 1) |
 | `$11` | Junction deviation, mm |
 | `$12` | Arc tolerance, mm. Range above 0 up to `ARC_TOLERANCE_MAX_MM` (0.1). Default 0.002 |
-| `$13` | 1 = report inches |
+| `$13` | 1 = report inches with 4 decimals, 0 = mm with 3 (as GRBL 1.1). A is always degrees with 3 decimals |
 | `$30`, `$31` | Spindle maximum and minimum RPM |
 | `$32` | Must be 0 |
 | `$100`-`$103` | Steps per axis unit (positive integer), XYZ mm / A degrees |
@@ -470,7 +470,7 @@ During a jog, `!` and 0x85 stop the jog, and `~` does not restart it. During a m
 
 ### Status line
 `?` returns the engine report with a state override. `Jog` while a jog lease is active. `Hold:0` when held and the board is stationary with a status younger than 0.5 s, else `Hold:1`. `Run` while it processes work.
-ESTOP and ERROR always give `Alarm`. `Run` also while the board shows motion, or when its last report is older than 0.5 s (state not known). After 3 s with no report the link counts as lost: `ALARM:1` with a message, state `ERROR`.
+ESTOP and ERROR always give `Alarm`. `Run` also while the board shows motion, or when its last report is older than 0.5 s (state not known). After 3 s with no report the link counts as lost: `ALARM:1` with a message, state `ERROR`. A soft reset (0x18) with a limit input still active is confirmed by the banner and a `[MSG:E-Cut: ...]` line; the state stays `Alarm`, with no new `ALARM` line. With an active E-stop, `ALARM:10` follows the banner.
 A path is complete when its records had the time to run, the board is idle at the end counts, and the counts changed or (closed path) a report showed motion or the number of this path. If a closed path shows none of them, the line fails.
 
 ### Tool change

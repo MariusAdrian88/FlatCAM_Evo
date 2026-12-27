@@ -75,16 +75,18 @@ class EcutSenderPort:
                           *range(0x90, 0x9f), 0xa0, 0xa1))
 
     def __init__(self, api=None, settings_path=None, timeout=0.1, write_timeout=1.0, *, engine=None,
-                 planner_tuning=None, machine_values=None, on_machine_values=None):
+                 planner_tuning=None, machine_values=None, on_machine_values=None, on_save_failed=None):
         """``planner_tuning``: the 4 values of set_planner_tuning() as a dict; they act also on the startup blocks.
         ``machine_values``: see EcutGcodeEngine; the host stores these parts, not the settings file.
-        ``on_machine_values``: called on the worker thread with the new machine values after a change of them."""
+        ``on_machine_values``: called on the worker thread with the new machine values after a change of them.
+        ``on_save_failed``: called with the reason when the settings file cannot be written, also on the worker."""
         if planner_tuning is not None:
             check_planner_tuning(**planner_tuning)
             planner_tuning = dict(planner_tuning)
         self._planner_tuning = planner_tuning
         self._machine_values = machine_values
         self._on_machine_values = on_machine_values
+        self._on_save_failed = on_save_failed
         self.timeout = timeout
         self.write_timeout = write_timeout
         self.dtr = True
@@ -163,6 +165,11 @@ class EcutSenderPort:
     def tool_change_token(self):
         with self._condition:
             return self._tool_change_token
+
+    @property
+    def probe_retract_mm(self):
+        """After a probe contact the adapter lifts the tool this far (mm) by itself, at most to the probe start."""
+        return self._api.config.probe.retract_mm
 
     @property
     def jogging(self):
@@ -1008,16 +1015,21 @@ class EcutSenderPort:
                     elif self.jogging and (0x90 <= value <= 0x9e or value in (0xa0, 0xa1)):
                         self._emit(['[MSG:E-Cut real-time command refused (error 20)]'])
                     elif value == 0x18:
+                        interlock = []
                         try:
                             self._engine.reset()
                         except EcutInterlocked:
-                            self._alarm_announced = False   # the input is still active: report it again
+                            # The board is stopped and set up again. A limit that is still active is the known alarm
+                            # of the status report, as after a connect: a new ALARM line would refuse the reset, and
+                            # with it the jog off that switch. An E-stop is reported again.
+                            self._alarm_announced = self._api.fault_alarm != 10
+                            interlock = ['[MSG:E-Cut: %s]' % self._api.fault_reason]
                         self._held = False
                         self._stop_wait = False
                         # Stop/reset must not replay persisted motion or output commands.
                         self._startup_pending = False
                         self._snapshot()
-                        self._emit([self.BANNER])
+                        self._emit([self.BANNER, *interlock])
                         raise _Interrupted()
                     else:
                         with self._condition:
@@ -1098,6 +1110,7 @@ class EcutSenderPort:
             from .ecut_gcode_engine import EcutGcodeEngine
             self._engine = EcutGcodeEngine(self._api, settings_path=self._settings_path,
                                            machine_values=self._machine_values)
+        self._engine.on_save_failed = self._on_save_failed
         if self._planner_tuning is not None:
             # after the engine loaded its file, before the board is initialized
             self._api.set_planner_tuning(**self._planner_tuning)

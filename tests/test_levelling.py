@@ -4,6 +4,7 @@ Unit tests for the autolevelling interpolation and parsing helpers.
 
 Run: python tests/test_levelling.py
 """
+import re
 import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -423,6 +424,42 @@ class TestToolPassesTheUnits(unittest.TestCase):
                      'G1 G1.01 X10', 'G1.01 X10', 'G1.01', 'G1 X5\nG1.01 X10'):
             with self.subTest(move=move):
                 self.assertIsNone(level(move))
+
+    def test_line_numbers_and_lower_case_are_levelled_like_plain_code(self):
+        plain = 'G90\nG0 X0 Y0 Z5\nG1 Z-0.1 F100\nG2 X10 Y0 I5 J0\nG1 X10.5 (Move x)\n'
+        def level(text):
+            tool, target = self.tool_and_target(text)
+            tool.levelling._al_offset_fn = lambda x, y: 0.01 * x
+            return tool.levelling.autolevell_gcode(target, 'v', strict=True)[1]
+
+        expected = level(plain)
+        numbered = level('N1 G90\nN2 G0 X0 Y0 Z5\nN3 G1 Z-0.1 F100\nN4 G2 X10 Y0 I5 J0\nN5 G1 X10.5 (Move x)\n')
+        self.assertEqual(re.sub(r'(?m)^N\d+ ', '', numbered), expected)
+        lower = level(plain.lower().replace('(move x)', '(Move x)'))
+        self.assertEqual(lower.upper(), expected.upper())
+        self.assertIn('(Move x)', lower)
+        # lower case is read, so an unsafe rapid in it is still refused
+        tool, target = self.tool_and_target('g90\ng0 x0 y0 z5\ng1 z-0.1 f100\ng0 x10\n')
+        self.assertIsNone(tool.levelling.autolevell_gcode(target, 'v', strict=True))
+
+    def test_work_offset_from_a_compensated_position_is_refused(self):
+        from tests.test_levelling_tool import emitted
+        cut = 'G90 G54\nG0 X0 Y0 Z5\nG1 Z-0.1 F100\nG1 X10 Y10\n'
+        for tail, height, line in (
+                ('G10 L20 P1 Z5\n', 0.3, 5), ('G10 L20 P0 Z5\n', 0.3, 5), ('G10 L20 P2 Z5\n', 0.3, 5),
+                ('G92 Z5\n', 0.3, 5), ('g92 z5\n', 0.3, 5), ('G0 X10\nG92 Z5\n', 0.3, 6),
+                ('G92 Z5\n', 0.0, None), ('G0 Z5\nG92 Z5\n', 0.3, None), ('G53 G0 Z0\nG92 Z5\n', 0.3, None),
+                ('G0 Z5\nG0 X5\nG38.2 Z-5 F50\nG92 Z0\n', 0.3, None), ('G10 L2 P2 Z5\n', 0.3, None)):
+            with self.subTest(tail=tail, height=height):
+                tool, target = self.tool_and_target(cut + tail)
+                tool.levelling._al_points = [(0, 0, height), (20, 0, height), (0, 20, height), (20, 20, height)]
+                tool.levelling._al_offset_fn = lambda x, y: height
+                result = tool.levelling.autolevell_gcode(target, 'v', strict=True)
+                if line is None:
+                    self.assertIsNotNone(result)
+                else:
+                    self.assertIsNone(result)
+                    self.assertTrue(any('line %d' % line in m for m in emitted(tool)), emitted(tool))
 
     def test_probe_zero_outside_triangle_loses_map_reference(self):
         tool, target = self.tool_and_target(

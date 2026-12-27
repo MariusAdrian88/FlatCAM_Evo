@@ -85,7 +85,7 @@ def test_whole_job_preparation_is_only_for_ecut_and_preserves_completion(ecut,ch
         port.prepare_program = MagicMock()
     op = SimpleNamespace(port=port,cancel=threading.Event(),failed=False)
     grbl = SimpleNamespace(_grbl_op_lock=threading.RLock(),_grbl_active_locked=lambda op:True,
-                           _grbl_op=op,grbl_ser_port=port,_grbl_caps=None,_grbl_grblhal=False,
+                           _grbl_op=op,grbl_ser_port=port,_grbl_caps=None,_grbl_grblhal=False,_grbl_stop_requests=0,
                            _grbl_query_status=lambda op:'<Idle|MPos:0,0,0>',
                            _grbl_prepare_locked=lambda op,port:('',None),
                            _grbl_realtime_byte=lambda data:data)

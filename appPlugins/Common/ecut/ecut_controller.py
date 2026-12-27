@@ -1787,6 +1787,25 @@ class EcutAPI:
         """
         return self._probe_sensor(axis, distance, None)
 
+    def probe_counts(self, axis: int, distance: float, start: Optional[int] = None) -> int:
+        """Counts of a probe of ``distance`` mm from the logical count ``start`` (default: the present one).
+
+        EcutError if the cycle cannot run it. The G-code engine asks before the block: a failure in the cycle is
+        an alarm.
+        """
+        scale = self._axis_scale(axis)
+        limit = self._config.probe.max_travel_mm * abs(scale) + .5   # compared in counts: float noise of a target
+        if not math.isfinite(distance * scale) or not 0 < abs(round(distance * scale)) <= limit:
+            raise EcutError('Probe distance must be nonzero and within maximum travel')
+        delta = round(distance * scale)
+        if start is None:
+            start = self._acc.steps[axis] - self._backlash_offset[axis]
+        ax = self._config.axes[axis]
+        # exact, as the native move checks it: no soft_limit_tolerance_mm
+        if ax.soft_limits_enabled and not ax.soft_limit_negative_mm <= (start + delta) / scale <= ax.soft_limit_positive_mm:
+            raise EcutError('Probe target is beyond the soft limit')
+        return delta
+
     def _probe_sensor(self, axis: int, distance: Optional[float], speed: Optional[float]):
         self._last_probe_result = None
         if not 0 <= axis < 6:
@@ -1805,8 +1824,6 @@ class EcutAPI:
         if cfg.mode != ProbeMode.TOWARD_WORKPIECE:
             raise EcutError('Probe-away mode is not verified')
         distance = -cfg.max_travel_mm if distance is None else distance
-        if not math.isfinite(distance) or not 0 < abs(distance) <= cfg.max_travel_mm:
-            raise EcutError('Probe distance must be nonzero and within maximum travel')
         if any(not math.isfinite(v) or v <= 0 for v in
                (cfg.fast_velocity_mm_s, cfg.slow_velocity_mm_s, cfg.retract_mm, cfg.retract_velocity_mm_s)):
             raise EcutError('Probe speeds and retract distance must be positive and finite')
@@ -1815,9 +1832,7 @@ class EcutAPI:
         completed = False
         origin = self._measured_counts()
         target = list(origin)
-        delta = round(distance * self._axis_scale(axis))
-        if delta == 0:
-            raise EcutError('Probe distance rounds to zero controller counts')
+        delta = self.probe_counts(axis, distance, origin[axis] - self._backlash_offset[axis])
         target[axis] += delta
         self._require_motion_allowed()
         self._running = True

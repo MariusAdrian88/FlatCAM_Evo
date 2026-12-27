@@ -992,3 +992,50 @@ def test_mode1_dedicated_home_seek_refuses_an_input_activated_before_the_target(
     assert int(Cmd.HOME) not in commands
     assert int(Cmd.SET_POSITION) not in commands
     assert not api.homed_axes
+
+
+def limited_probe_engine():
+    from appPlugins.Common.ecut.ecut_gcode_engine import EcutGcodeEngine
+    api = sensor_api()
+    api._usb.contact_at = -61440          # Z -1.200 mm at 51200 counts/mm
+    api.config.probe.max_travel_mm = 5
+    ax = api.config.axes[2]
+    ax.soft_limits_enabled, ax.soft_limit_negative_mm, ax.soft_limit_positive_mm = True, -10, 1
+    api.push_config()
+    return EcutGcodeEngine(api), api
+
+
+@pytest.mark.parametrize('line, soft_min', [
+    ('G38.2 Z-6 F6', -10),             # beyond the maximum probe travel
+    ('G20 G38.2 Z-.1969 F.2', -10),    # 5.001 mm
+    ('G38.2 Z0 F6', -10),              # where the axis stands
+    ('G38.2 Z0.000001 F6', -10),       # rounds to zero counts
+    ('G38.2 Z-3.02 F6', -3),           # past the soft limit, inside its tolerance
+])
+def test_impossible_probe_target_is_refused_before_motion_and_stays_ready(line, soft_min):
+    from appPlugins.Common.ecut.ecut_gcode_engine import GcodeError
+    engine, api = limited_probe_engine()
+    api.config.axes[2].soft_limit_negative_mm = soft_min
+    api.push_config()
+    sent = len(api._usb.commands)
+    with pytest.raises(GcodeError, match='Probe'):
+        engine.execute_line(line)
+    assert api._usb.commands[sent:] == []
+    assert api.state == State.IDLE
+    assert engine.execute_line('G21 G38.2 Z-2 F6') == ['[PRB:0.000,0.000,-1.200:1]', 'ok']
+
+
+@pytest.mark.parametrize('before, line', [
+    (None, 'G38.2 Z-5 F6'),                       # the whole probe travel
+    (None, 'G20 G38.2 Z-.19685 F.2'),             # 4.99999 mm
+    ('G0 Z0.3', 'G38.2 Z-4.7 F6'),                # the whole travel from a position that is not zero
+    ('G0 Z-0.5', 'G91 G38.2 Z-2.5 F6'),           # exactly the soft limit
+])
+def test_probe_target_at_the_end_of_the_range_is_accepted(before, line):
+    engine, api = limited_probe_engine()
+    api.config.axes[2].soft_limit_negative_mm = -3 if 'G91' in line else -10
+    api.push_config()
+    if before:
+        engine.execute_line(before)
+    assert engine.execute_line(line)[-1] == 'ok'
+    assert api.state == State.IDLE and api.last_probe_result is not None

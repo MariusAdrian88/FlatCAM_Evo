@@ -53,6 +53,7 @@ class Setup:
     speed: Optional[float] = None           # modal S, even while stopped
     tlo_xy: Tuple[float, float] = (0.0, 0.0)   # XY components of a vector tool offset, in mm
     grbl_digits: Optional[int] = None       # classic GRBL: 8, grblHAL: 9, unidentified controller: None
+    report_inches: Optional[bool] = None    # the controller reports in inch ($13=1); None = not known
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,8 @@ class MotionRecord:
     no_xy_motion: bool = False
     # XY envelope around the nominal arc for the controller's rounded center/start vector, in mm.
     arc_rounding_error: float = 0.0
+    # mm per axis: how far the offsets that the controller reported can be from its stored ones ($13=1)
+    report_error: Tuple[float, float, float] = (0.0, 0.0, 0.0)
 
     @property
     def verified(self) -> bool:

@@ -338,7 +338,10 @@ def _program_end_error(lines):
         words = list(_safety_words(line))
         if ended and any(k in 'XYZAIJKR' or (k == 'G' and v in (28, 30)) or
                          (k == 'M' and v in (3, 4, 6, 7, 8, 62, 64))
-                         for k, v in words):
+                         for k, v in words) or (
+                # an analog output (M67/M68): Q is its value
+                ended and any(k == 'M' and v in (67, 68) for k, v in words)
+                and any(k == 'Q' and v != 0 for k, v in words)):
             return _("The program continues after M2 or M30. Send the programs separately.")
         if any(k == 'M' and v in (2, 30) for k, v in words):
             ended = True
@@ -1250,6 +1253,7 @@ def prepare_levelled_job(inputs, profile_compute, autolevell, tlo_line, limits=(
                             "Remove it, or make a new height map after the change.") % numbered[tlo_index][0])
         return prepared
     job = job_proxy(target, lines)
+    job.line_numbers = [number for number, _line in numbered]
     if job.stream_units is None and not sets_units(lines):
         prepared.error = _("Set G20 or G21 before the first move of a levelled job.")
         return prepared

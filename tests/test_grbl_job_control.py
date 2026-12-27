@@ -5,6 +5,7 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import collections
+import functools
 import time
 import threading
 from types import SimpleNamespace
@@ -3031,6 +3032,41 @@ class TestUnexpectedReset(unittest.TestCase):
         tool.on_grbl_connect()
         self.assertFalse(fake.is_open)
 
+    def test_disconnect_from_a_controller_that_does_not_answer(self):
+        class DeafFake(CheckFake):
+            deaf = ()
+
+            def _answer(self, cmd):
+                if cmd not in self.deaf and 'all' not in self.deaf:
+                    super()._answer(cmd)
+
+        silent, no_banner = ('all',), ('\x18',)
+        for state, deaf, tried, answer, asked, closed in (
+                ('Jog', silent, 'on_stream_stop', True, True, True),
+                ('Home', silent, 'on_grbl_stop', True, True, True),
+                ('Idle', silent, 'on_grbl_reset', True, True, True),        # the spindle is on
+                ('Jog', silent, 'on_grbl_stop', False, True, False),
+                ('Jog', silent, None, True, False, False),                  # no Stop or Reset was tried
+                ('Run', no_banner, 'on_grbl_stop', True, False, False),    # it answers: it still moves
+                ('Idle', no_banner, 'on_grbl_reset', True, False, False),   # it answers: spindle not confirmed off
+                ('Sleep', (), None, True, False, True)):
+            with self.subTest(state=state, deaf=deaf, tried=tried, answer=answer):
+                fake = DeafFake()
+                tool = make_stream_tool(fake)
+                tool.STALE_LINK_S = 0.0
+                tool._on_spindle_state(True)
+                tool._on_status_report({'state': state, 'ov': (100, 100, 100)})
+                fake.state, fake.deaf = state, deaf
+                confirm = functools.partial(tool.grbl._grbl_confirm_reset, timeout=0.1)
+                with patch.object(tool.grbl, '_grbl_confirm_reset', confirm):
+                    if tried:
+                        getattr(tool, tried)()
+                time.sleep(0.02)    # the silence, on a coarse clock
+                with patch('appPlugins.ToolGcodeSender.Sender.ask_beside_stop', return_value=answer) as question:
+                    tool.on_grbl_connect()
+                self.assertEqual(question.called, asked)
+                self.assertEqual(fake.is_open, not closed)
+
     def test_malformed_idle_supersedes_check_before_the_first_move(self):
         for position in ('nan,0,0', '0,0'):
             with self.subTest(position=position):
@@ -3306,6 +3342,202 @@ class TestSimulationErrorReport(unittest.TestCase):
         self.assertEqual(results[0]['status'], 'error')
         self.assertEqual(results[0]['error'][1], 'error:20')
         self.assertNotIn('NameError', str(results[0].get('last_text', '')))
+
+
+class TcpGrbl(FakeGrbl):
+    """socket:// reports only that there is data (0 or 1), not how much. `flood`: the data never ends."""
+
+    report = b'<Idle|MPos:0.000,0.000,0.000|FS:0,0>\r\n'
+
+    def __init__(self, waiting_lines, flood=False):
+        super().__init__()
+        self.rx = [self.report * waiting_lines] if waiting_lines else []     # [b""] would end the flood
+        self.flood = flood
+
+    @property
+    def in_waiting(self):
+        return 1 if self.rx or self.flood else 0
+
+    def read(self, size):
+        if self.flood and not self.rx:
+            self.rx = [self.report]
+        return super().read(size)
+
+
+class SlowFlood(TcpGrbl):
+    """Endless data that arrives slowly: 1 byte per millisecond."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.reading = threading.Event()
+
+    def read(self, size):
+        self.reading.set()
+        time.sleep(0.001)
+        return super().read(size)
+
+
+class TestTcpBacklog(unittest.TestCase):
+    def jog(self, port):
+        tool = make_stream_tool(port)
+        op = tool.grbl._grbl_reserve('command', motion=True)
+        return tool.grbl._grbl_transact(op, '$J=G91 G21 X1 F100')[1]
+
+    def test_unread_reports_over_tcp_are_read_before_a_command(self):
+        port = TcpGrbl(waiting_lines=50)       # 1.9 kB
+        self.assertEqual(self.jog(port), 'ok')
+        self.assertIn('$J=G91 G21 X1 F100', port.commands())
+
+    def test_data_that_never_ends_stops_the_command_without_a_write(self):
+        port = TcpGrbl(waiting_lines=0, flood=True)
+        started = time.monotonic()
+        self.assertEqual(self.jog(port), 'timeout')
+        self.assertLess(time.monotonic() - started, 3.0)
+        self.assertNotIn('$J=G91 G21 X1 F100', port.commands())
+
+    def test_a_hold_or_stop_does_not_wait_for_the_read_of_endless_data(self):
+        for action, byte in (('hold', b'!'), ('estop', b'!')):
+            with self.subTest(action=action):
+                port = SlowFlood(waiting_lines=0, flood=True)
+                tool = make_stream_tool(port)
+                tool._action_ok = lambda name: True
+                op = tool.grbl._grbl_reserve('command', motion=True)
+                worker = threading.Thread(target=tool.grbl._grbl_transact, args=(op, '$J=G91 G21 X1 F100'))
+                worker.start()
+                self.assertTrue(port.reading.wait(2.0))
+                started = time.monotonic()
+                {'hold': tool._on_hold_button, 'estop': tool.on_emergency_stop}[action]()
+                waited = time.monotonic() - started
+                worker.join(5.0)
+                self.assertLess(waited, 0.2)
+                self.assertIn(byte, port.written)
+                self.assertNotIn('$J=G91 G21 X1 F100', port.commands())
+
+
+class SlowBacklog:
+    """A finite backlog of reports that takes 40 ms to read; `inside()` runs in another thread during the read."""
+
+    inside = thread = None
+    partial = False
+    bytes_read = 0
+
+    def backlog(self):
+        lines = [TcpGrbl.report] * 40
+        # the last line arrives in 2 parts: the read of its end gives the lock away too
+        self.rx = lines + [TcpGrbl.report[:5]] if self.partial else lines
+
+    def read(self, size):
+        if self.rx:
+            if self.inside is not None and (not self.partial or sum(map(len, self.rx)) <= 5):
+                self.thread, self.inside = threading.Thread(target=self.inside), None
+                self.thread.start()
+                if self.partial:
+                    later = threading.Timer(0.05, lambda: self.rx.append(TcpGrbl.report[5:]))
+                    later.start()
+        data = super().read(size)
+        # 1 ms for each report line, also for a socket that is read byte by byte
+        lines = self.bytes_read // len(TcpGrbl.report)
+        self.bytes_read += len(data)
+        if self.bytes_read // len(TcpGrbl.report) > lines:
+            time.sleep(0.001)
+        return data
+
+
+class SlowSerial(SlowBacklog, FakeGrbl):
+    @property
+    def in_waiting(self):
+        return min(len(TcpGrbl.report), super().in_waiting)      # 1 line for each read
+
+
+class SlowTcp(SlowBacklog, TcpGrbl):
+    def __init__(self):
+        super().__init__(waiting_lines=0)
+
+
+class TestStopInsideTheDrain(unittest.TestCase):
+    CASES = (('command', '$J=G91 G21 X1 F100'), ('jog', '$J=G91 G21 X1 F100'), ('command', 'G0 X5'),
+             ('home', '$H'), ('probe', 'G38.2 Z-1 F10'))
+
+    def run_command(self, port, name, command, hold_inside=False, hold_before=False):
+        tool = make_stream_tool(port)
+        tool._action_ok = lambda rule: True
+        if hold_before:
+            tool._grbl_realtime(b'!')
+        op = tool.grbl._grbl_reserve(name, motion=True)
+        port.replies.update({'$H': ['ok'], 'G38.2': ['[PRB:0.000,0.000,-0.500:1]', 'ok']})
+        port.backlog()
+        if hold_inside:
+            port.inside = tool._on_hold_button     # '!', or the jog cancel 0x85 for a jog
+        transact = tool.grbl._grbl_transact
+        if command == '$H':
+            tool.grbl._grbl_verify_startup = lambda *args, **kwargs: True
+        status = transact(op, command)[1]
+        if port.thread is not None:
+            port.thread.join(5.0)
+        return tool, status
+
+    def test_a_hold_during_the_read_keeps_the_command_from_the_controller(self):
+        for port_class in (SlowSerial, SlowTcp):
+            for name, command in self.CASES:
+                for partial in (False, True):
+                    with self.subTest(port=port_class.__name__, command=command, name=name, partial=partial):
+                        port = port_class()
+                        port.partial = partial
+                        tool, status = self.run_command(port, name, command, hold_inside=True)
+                        self.assertEqual(status, 'cancelled')
+                        self.assertIn(b'\x85' if name == 'jog' else b'!', port.written)
+                        self.assertNotIn(command, port.commands())
+                        self.assertIsNone(tool.grbl._grbl_recovery)
+
+    def test_a_hold_before_the_command_does_not_block_it(self):
+        for port_class in (SlowSerial, SlowTcp):
+            for name, command in self.CASES:
+                for held in (False, True):
+                    with self.subTest(port=port_class.__name__, command=command, name=name, held=held):
+                        port = port_class()
+                        status = self.run_command(port, name, command, hold_before=held)[1]
+                        self.assertEqual(status, 'ok')
+                        self.assertIn(command, port.commands())
+
+    def test_a_hold_during_the_read_of_a_start_sends_no_job_line(self):
+        for hold, check in ((True, False), (False, False), (True, True)):
+            with self.subTest(hold=hold, check=check):
+                class StartBacklog(SlowSerial):
+                    filled = False
+
+                    @property
+                    def in_waiting(port):
+                        # the first read after the stream is marked dirty: the drain before the first line
+                        if not port.filled and tool.grbl._grbl_stream_dirty:
+                            port.filled = True
+                            port.backlog()
+                            if hold:
+                                port.inside = tool._on_hold_button
+                        return super().in_waiting
+
+                port = StartBacklog()
+                port.replies['$C'] = ['[MSG:Enabled]', 'ok']
+                tool = make_stream_tool(port, source=gcode(3), check_mode=check)
+                if check:       # the hold lands in the read before $C
+                    transact = tool.grbl._grbl_transact
+
+                    def before_check(op, command, *args, **kwargs):
+                        if command == '$C':
+                            port.backlog()
+                            port.filled, port.inside = True, tool._on_hold_button
+                        return transact(op, command, *args, **kwargs)
+
+                    tool.grbl._grbl_transact = before_check
+                tool._action_ok = lambda rule: True
+                tool.on_start()
+                if port.thread is not None:
+                    port.thread.join(5.0)
+                self.assertTrue(port.filled)
+                self.assertEqual(any(line.startswith('G1 X') for line in port.commands()), not hold)
+                self.assertNotIn('$C', port.commands())
+                if hold:
+                    self.assertIsNone(tool.grbl._grbl_recovery)
+                    self.assertFalse(tool.grbl._grbl_stream_dirty)
 
 
 if __name__ == '__main__':

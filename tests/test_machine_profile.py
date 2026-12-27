@@ -2,6 +2,7 @@ import json
 import math
 import os
 import random
+import re
 
 import pytest
 
@@ -1991,3 +1992,56 @@ def test_a_grbl_controller_gives_incremental_arc_centers_to_the_correction():
     ecut = _FakeController(dict(_GRBL_ANSWERS))
     ecut.grbl.grbl_ser_port = Mock(spec=EcutSenderPort)
     assert _live(ecut, profile).arc_mode is None
+
+
+# ---------------------------------------------------------------- tail reasons, report rounding, arcs, N words
+
+@pytest.mark.parametrize('tail, unchecked', [
+    ('G65 P100\n', True), ('M98 P100\nM5\nM30\n', True), ('O100 call\n', True), ('G29\n', True),
+    ('M5\nM9\nM400\nG54\nG80\nG90\n(end)\nM30\n%\n', False),
+    # words that start no hidden motion stay silent, as in the macros of the user
+    ('$X\n', False), ('$H\n', False), ('M62 P0\nM67 E0 Q1\n', False), ('G28.1\nG92.2\nM99\n', False),
+])
+def test_an_unknown_block_after_the_last_move_is_not_checked(tail, unchecked):
+    for head in ('G0 X10 Y10\n', ''):
+        _, result = prepare_output(head + tail, Purpose.STREAM, _known_setup(), _bed_profile())
+        assert result.status is (CheckStatus.PARTIAL if unchecked else CheckStatus.CHECKED), head
+
+
+# 299.084 mm reads as 11.7750 in = 299.085 mm, a value that looks like an mm report
+@pytest.mark.parametrize('offset', [299.0, -299.0, 299.084, -299.084])
+def test_the_rounding_of_an_inch_report_does_not_refuse_the_exact_bed_edge(offset):
+    # $13=1 prints 4 decimals in inch: the offset that the Sender reads is up to 0.00127 mm off
+    reported = round(offset / 25.4, 4) * 25.4
+    setup = _known_setup(source='controller', dialect='GRBL_11', grbl_digits=8,
+                         wcs_offsets={'G54': (reported, 0.0, 0.0)}, report_inches=True)
+    profile = _bed_profile(bed_x=300.0, origin_corner='bl' if offset > 0 else 'br')
+    edge, out = (300.0, 300.01) if offset > 0 else (-300.0, -300.01)
+    for x, found in ((edge, False), (out, True)):
+        _, result = prepare_output('G0 X%.3f Y10\n' % (x - offset), Purpose.STREAM, setup, profile)
+        assert bool(result.violations) is found, x
+
+
+def test_the_bed_check_follows_the_start_radius_of_an_inexact_arc():
+    # GRBL stays on the circle of the start radius (X 300.12) and jumps to the end at the last segment
+    profile = _bed_profile(bed_x=300.0, bed_y=400.0)
+    _, found = _kinds('G0 X0 Y200\nG3 X299.98 Y200 I150.06 J0.05 F100\n', profile)
+    assert found == [(ViolationKind.OUT_OF_BED, 2, 'reject')]
+    _, found = _kinds('G0 X0 Y200\nG3 X300 Y200 I150 J0 F100\n', profile)
+    assert found == []
+
+
+def test_correction_keeps_line_numbers_and_changes_the_same_axis_words():
+    plain = 'G21\nG90\nG91.1\nG17\nG0 X10 Y20\nG1 Y30 F100\nX15\nG2 X25 Y30 I5 J0\n'
+    numbered = ''.join('N%d %s\n' % (10 * i, line) for i, line in enumerate(plain.splitlines(), 1))
+    out = _correct(numbered).splitlines()
+    assert re.findall(r'^N\d+', '\n'.join(out), re.M) == re.findall(r'^N\d+', numbered, re.M)
+    assert [re.sub(r'^N\d+ ', '', line) for line in out] == _correct(plain).splitlines()
+    assert max(len(line) for line in out) < 80
+    from appCommon.machine_profile.correct import CorrectionRefused
+    for bad in ('G0 X1 N5\n', 'N-5 G0 X1\n'):
+        with pytest.raises(CorrectionRefused, match='N'):
+            _correct(bad)
+    # a numbered marker still keeps the fixed station where it is
+    fixed = 'N1 (MP:FIXED BEGIN toolchange)\nN2 G0 X10 Y10\nN3 (MP:FIXED END)\n'
+    assert _correct(fixed) == fixed

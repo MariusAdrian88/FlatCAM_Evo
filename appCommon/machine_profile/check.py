@@ -63,6 +63,11 @@ def swept_bounds(record: MotionRecord) -> Tuple[float, float, float, float, floa
             if _in_sweep(angle, a0, record.arc_extent, cw):
                 xs.append(cx + radius * math.cos(angle))
                 ys.append(cy + radius * math.sin(angle))
+        # GRBL stays on the circle of the start radius and jumps to an end off that circle at the last segment
+        end_radius = math.hypot(ex - cx, ey - cy)
+        if abs(radius - end_radius) > EDGE_EPS and end_radius > 0.0:
+            xs.append(cx + (ex - cx) * radius / end_radius)
+            ys.append(cy + (ey - cy) * radius / end_radius)
     error = record.arc_rounding_error
     return min(xs) - error, max(xs) + error, min(ys) - error, max(ys) + error, min(sz, ez), max(sz, ez)
 
@@ -106,11 +111,12 @@ def check_motion(records: List[MotionRecord], profile: MachineProfile) -> CheckR
     bx0, bx1, by0, by1 = bed_rectangle(profile)
 
     def check_extent(r, xmin, xmax, ymin, ymax, zmin, zmax, what):
-        if xmin < bx0 - EDGE_EPS or xmax > bx1 + EDGE_EPS or ymin < by0 - EDGE_EPS or ymax > by1 + EDGE_EPS:
+        tx, ty, tz = (EDGE_EPS + e for e in r.report_error)
+        if xmin < bx0 - tx or xmax > bx1 + tx or ymin < by0 - ty or ymax > by1 + ty:
             add(ViolationKind.OUT_OF_BED, r.line,
                 '%s leaves the bed: X %.3f..%.3f, Y %.3f..%.3f (bed X %.3f..%.3f, Y %.3f..%.3f)' %
                 (what, xmin, xmax, ymin, ymax, bx0, bx1, by0, by1))
-        if profile.z_travel and (zmin < -profile.z_travel - EDGE_EPS or zmax > EDGE_EPS):
+        if profile.z_travel and (zmin < -profile.z_travel - tz or zmax > tz):
             add(ViolationKind.Z_TRAVEL, r.line,
                 'Z %.3f..%.3f is outside the travel 0..-%.3f' % (zmin, zmax, profile.z_travel))
 
@@ -200,11 +206,12 @@ def check_motion(records: List[MotionRecord], profile: MachineProfile) -> CheckR
             elif end_known:
                 check_extent(r, ex, ex, ey, ey, ez, ez, 'end point')
             else:
-                if ((ex is not None and (ex < bx0 - EDGE_EPS or ex > bx1 + EDGE_EPS)) or
-                        (ey is not None and (ey < by0 - EDGE_EPS or ey > by1 + EDGE_EPS))):
+                tx, ty, tz = (EDGE_EPS + e for e in r.report_error)
+                if ((ex is not None and (ex < bx0 - tx or ex > bx1 + tx)) or
+                        (ey is not None and (ey < by0 - ty or ey > by1 + ty))):
                     add(ViolationKind.OUT_OF_BED, r.line, 'end point leaves the bed: X %s, Y %s (bed X %.3f..%.3f, '
                         'Y %.3f..%.3f)' % (_axis_text(ex), _axis_text(ey), bx0, bx1, by0, by1))
-                if profile.z_travel and ez is not None and (ez < -profile.z_travel - EDGE_EPS or ez > EDGE_EPS):
+                if profile.z_travel and ez is not None and (ez < -profile.z_travel - tz or ez > tz):
                     add(ViolationKind.Z_TRAVEL, r.line,
                         'Z %.3f is outside the travel 0..-%.3f' % (ez, profile.z_travel))
             if ex is not None and ey is not None:

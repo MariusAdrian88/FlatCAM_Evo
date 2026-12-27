@@ -122,7 +122,8 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
                 raise CorrectionRefused(number, body.split()[0], 'not a HEIDENHAIN DIN/ISO block (N.. .. *)')
             if code.lstrip()[:1] == '%':
                 continue
-        mk = MARKER_RE.match(re.sub(r'^\s*N\d+\s*|\s*\*\s*$', '', body) if heidenhain else body)
+        # a block number hides no marker
+        mk = MARKER_RE.match(re.sub(r'^\s*N\d+\s*' + (r'|\s*\*\s*$' if heidenhain else ''), '', body, flags=re.IGNORECASE))
         if mk:
             if mk.group(2):
                 if not fixed:
@@ -159,6 +160,9 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
         gs: List[Tuple[float, 're.Match']] = []
         for m in words:
             letter, value = m.group(1), float(m.group(2))
+            # a line number at the start of a block moves nothing: it stays in the text
+            if letter == 'N' and m is words[0] and not m.group(2).startswith('-'):
+                continue
             if letter not in ALLOWED_LETTERS and letter != 'Q':
                 raise CorrectionRefused(number, _word_text(m), 'word outside the supported set')
             if iso and letter in lengths and '.' not in m.group(2) and value != 0.0:

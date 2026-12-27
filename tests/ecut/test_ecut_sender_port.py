@@ -1,10 +1,14 @@
 """Serial contract and worker ownership, without a physical E-Cut board."""
 
+import contextlib
 import dataclasses
 import importlib
 import json
+import struct
 import threading
 import time
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 import serial
@@ -1942,8 +1946,11 @@ def test_a_tripped_limit_keeps_the_adapter_connected_in_alarm_until_release_and_
         wait_for(lambda: received(b'ALARM:1'))
         wait_for(lambda: not port._active)
         lines.clear()
-        port.write(b'\x18')                    # the switch is still pressed
-        wait_for(lambda: received(b'ALARM:1'))
+        port.write(b'\x18')                    # the switch is still pressed: a confirmed reset, and Alarm
+        wait_for(lambda: received(b'E-Cut host adapter'))
+        port.write(b'?')
+        wait_for(lambda: received(b'<Alarm'))
+        assert not received(b'ALARM:') and received(b'[MSG:E-Cut: Limit input')
         stopped_at = list(api.position_steps)
         port.write(b'G21 G91 G1 X-1 F600\n')
         wait_for(lambda: received(b'error:9'))
@@ -2089,7 +2096,8 @@ def connect_with_preferences(monkeypatch, folder, options, session=None, tool=No
     results = []
     run_at_once = SimpleNamespace(emit=lambda task: task['fcn']())
     if tool is None:
-        tool = SimpleNamespace(app=SimpleNamespace(log=MagicMock()), _ecut_prefs_serial=0, _ecut_board_serial=0)
+        tool = SimpleNamespace(app=SimpleNamespace(log=MagicMock(), inform=MagicMock()), _ecut_prefs_serial=0,
+                               _ecut_board_serial=0)
         for name in ('session_option', 'set_session_option', '_ecut_machine_values', '_ecut_keep_machine_values'):
             setattr(tool, name, MethodType(getattr(ToolGCodeSender, name), tool))
     tool.app.options, tool.app.worker_task = options, run_at_once
@@ -2101,6 +2109,8 @@ def connect_with_preferences(monkeypatch, folder, options, session=None, tool=No
     ToolGCodeSender._ecut_connect_start(tool, 'USB', object())
     port, error = results[0][2:]
     if port is not None:
+        port.test_tool = tool
+        port.timeout = 5.0      # a reply takes longer than the 0.1 s of the Sender when the PC is busy
         port.readline()
         wait_for(lambda: not port._startup_pending and not port._active)
     return port, error
@@ -2174,6 +2184,22 @@ def test_no_settings_file_gives_driver_defaults_and_bad_preferences_refuse_the_c
     finally:
         port.close()
     assert options == {'tools_grbl_ecut_machine': {}}
+
+
+def test_a_settings_file_that_cannot_be_written_reaches_the_operator_one_time(monkeypatch, tmp_path):
+    port, error = connect_with_preferences(monkeypatch, tmp_path, {'tools_grbl_ecut_machine': {}})
+    assert error is None
+    told = port.test_tool.app.inform.emit
+    try:
+        (tmp_path / 'ecut' / 'grbl_settings.json.tmp').mkdir(parents=True)     # every write of the file fails now
+        for line in (b'$10=0\n', b'$10=1\n'):
+            port.write(line)
+            wait_for(lambda: b'ok' in port.readline())
+        port.reset_input_buffer()       # the replies are gone, as after a drain
+        assert [call.args[0] for call in told.call_args_list if 'not saved' in call.args[0]] == [
+            call.args[0] for call in told.call_args_list] and told.call_count == 1
+    finally:
+        port.close()
 
 
 def test_a_change_of_the_machine_values_lasts_for_the_session(monkeypatch, tmp_path):
@@ -2545,6 +2571,94 @@ def test_the_sender_jog_works_in_a_limit_alarm_and_a_refusal_is_shown():
         port.close()
 
 
+@pytest.mark.parametrize('action, after', [
+    ('on_stream_stop', 'active'), ('_on_hold_button', 'active'), ('on_stream_stop', 'released'),
+    ('on_stream_stop', 'no stop')])
+def test_stop_and_hold_end_a_running_jog_off_a_limit_switch(action, after):
+    """After a confirmed stop the axis can be jogged further off the switch, else a reset stays necessary."""
+    from PyQt6 import QtCore
+    from appPlugins.Common.grbl.grbl_protocol import parse_grbl_status_report
+    from tests.test_levelling_tool import make_audit_tool
+
+    api = make_board_api()
+    api.configure_input('X_LIMIT_PLUS', pin=2, polarity=SignalPolarity.ACTIVE_HIGH)
+    poll = api._usb.poll
+    pressed = [True]
+    api._usb.poll = lambda: (dataclasses.replace(frame := poll(), inputs_0_15=frame.inputs_0_15 | 4)
+                             if pressed[0] else poll())
+    port = EcutSenderPort(api=api, timeout=0.2)
+    tool = make_audit_tool()
+    threads = []
+    tool.app.worker_task.emit.side_effect = lambda task: (
+        threads.append(threading.Thread(target=task['fcn'], daemon=True)), threads[-1].start())
+    tool.ui.jog_fr_entry.get_value.return_value = 60.0      # 5 mm take 5 s
+    tool.ui.jog_step_entry.get_value.return_value = 5.0
+    lines = []
+
+    def received(text):
+        lines.extend(port.readlines())
+        return any(text in line for line in lines)
+
+    def ended():
+        QtCore.QCoreApplication.processEvents()
+        return (tool.grbl._grbl_op is None and tool._grbl_stop_phase is None and not tool.grbl._grbl_reset_pending)
+
+    def report():
+        lines.clear()
+        port.write(b'?')
+        wait_for(lambda: received(b'<'))
+        status = next(line for line in lines if line.startswith(b'<'))
+        tool._on_status_report(parse_grbl_status_report(status.decode()))
+
+    try:
+        wait_for(lambda: received(b'ALARM:1'))
+        tool.grbl.grbl_ser_port, tool.grbl._grbl_connected = port, True
+        tool.grbl._grbl_recovery = 'needs_home'
+        report()
+        # nothing moves: the home-needed rule stands
+        assert tool.action_allowed('stop') and tool.action_allowed('hold')
+        start = api.position_steps[0]
+        tool.on_grbl_jog('xminus')
+        wait_for(lambda: api.position_steps[0] != start)
+        assert tool.action_allowed('stop') is None and tool.action_allowed('hold') is None
+        pressed[0] = after != 'released'
+        if after == 'no stop':
+            def no_idle(interlock=False):
+                raise EcutError('timeout waiting for stopped board with inactive outputs')
+            api._wait_idle = no_idle
+        getattr(tool, action)()
+        time.sleep(0.3)
+        stopped = api.position_steps[0]
+        time.sleep(0.3)
+        assert api.position_steps[0] == stopped
+        assert abs(stopped - start) < 2.0 * api.config.axes[0].steps_per_mm * api.config.interpolation_factor
+        if after == 'no stop':
+            wait_for(lambda: (ended(), tool.grbl._grbl_reset_pending)[1], timeout=8)      # the reset byte went out
+            time.sleep(0.5)
+            assert tool.grbl._grbl_recovery == 'needs_reset' and tool.action_allowed('jog')
+            return
+        wait_for(ended, timeout=12)
+        assert tool.grbl._grbl_recovery == 'needs_home'
+        report()
+        assert all(tool.action_allowed(name) for name in ('start', 'zero', 'probe', 'macro', 'console'))
+        assert (tool.action_allowed('jog') is None) == (after == 'active')
+        if after == 'active':
+            tool.on_grbl_jog('xplus')       # into the switch: the driver refuses it
+            wait_for(ended)
+            assert api.position_steps[0] == stopped and tool.grbl._grbl_recovery == 'needs_home'
+            tool.on_grbl_jog('xminus')
+            wait_for(lambda: api.position_steps[0] < stopped)
+            tool.on_stream_stop()
+            wait_for(ended, timeout=12)
+    finally:
+        if after == 'no stop':
+            with contextlib.suppress(serial.SerialException):      # the driver ended with that error
+                port.close()
+        for thread in threads:
+            thread.join(6)
+        port.close()
+
+
 @pytest.mark.parametrize('when', ['connect', 'reset'])
 def test_the_estop_bit_of_the_board_keeps_the_adapter_connected_in_alarm(when):
     api = make_board_api()
@@ -2651,3 +2765,119 @@ def test_jog_line_during_a_feed_hold_is_refused_and_never_runs(queued):
         assert api.position_mm[0] > before[0]
     finally:
         port.close()
+
+
+COUNTS_PER_MM = 51200
+
+
+def walled_api(walls, retract_mm):
+    """An EcutAPI on a memory board whose probe touches `walls`: {axis: (contact in mm, ...)}."""
+    from test_ecut_sensors import SensorBoard, sensor_api
+
+    class WallBoard(SensorBoard):
+        def cmd(self, opcode, params=b''):
+            if int(opcode) != 0xae:
+                return super().cmd(opcode, params)
+            self.commands.append((opcode, params))
+            self.active = False
+            for axis, offset in enumerate((4, 12, 20)):
+                low, high = struct.unpack_from('>II', params, offset)
+                target = (high << 32) | low
+                target = (target - (1 << 64) if target >= 1 << 63 else target) // 65536
+                for wall in (round(contact * COUNTS_PER_MM) for contact in walls.get(axis, ())):
+                    if (target < wall <= self.positions[axis] if wall < 0 else
+                            target > wall >= self.positions[axis]):
+                        target, self.active = wall, True
+                self.positions[axis] = target
+
+    api = sensor_api()
+    api._usb = WallBoard()
+    api.config.probe.max_travel_mm = 5.0
+    api.config.probe.retract_mm = retract_mm
+    api.config.probe.fast_velocity_mm_s = 5.0
+    api.config.probe.slow_velocity_mm_s = 2.0
+    api.push_config()
+    api._usb.is_open = False
+    api._usb.open = lambda: setattr(api._usb, 'is_open', True)
+    api._usb.close = lambda: setattr(api._usb, 'is_open', False)
+    return api
+
+
+@contextlib.contextmanager
+def probing_sender(api, units, monkeypatch):
+    """A Sender (mocked UI: the dock is slow to build) on the adapter, with 1 reserved probe operation."""
+    from PyQt6 import QtWidgets
+    from grbl_stream_helpers import make_stream_tool
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, 'question',
+                        lambda *args, **kwargs: QtWidgets.QMessageBox.StandardButton.Yes)
+    port = EcutSenderPort(api=api, timeout=.02)
+    tool = make_stream_tool(port)
+    op = None
+    try:
+        tool.grbl._grbl_identity_pending = True
+        tool.app.app_units = tool.units = units
+        op = tool.grbl._grbl_reserve('discovery')
+        port.reset_input_buffer()
+        assert tool._grbl_read_after_connect(op) == 'ok'
+        tool.grbl._grbl_release(op)
+        op = tool.grbl._grbl_reserve('probe', motion=True)
+        results = []
+        for name in ('al_result_ready_sig', 'edge_probe_result_sig'):
+            signal = MagicMock()
+            signal.emit.side_effect = results.append
+            setattr(tool, name, signal)
+        yield tool, op, results
+    finally:
+        if op is not None:
+            tool.grbl._grbl_release(op)
+        tool.grbl.grbl_ser_port = None
+        port.close()
+
+
+# the automatic retract of the adapter, the safe Z and the precision retract of the Sender, all in mm
+@pytest.mark.parametrize('units, retract, travel_z, precision', [
+    ('MM', 1.0, 2.0, 0.5), ('MM', 0.2, 2.0, 0.5),    # the adapter's retract above and below the precision retract
+    ('IN', 2.0, 0.5, None),                         # the adapter stops at the probe start
+])
+def test_grid_probe_accepts_the_automatic_retract_of_the_adapter(units, retract, travel_z, precision, monkeypatch):
+    scale = 1.0 if units == 'MM' else 1.0 / 25.4
+    with probing_sender(walled_api({2: (-1.0,)}, retract), units, monkeypatch) as (tool, op, results):
+        if precision:
+            op.precision_inputs = (round(300.0 * scale, 4), round(precision * scale, 4))
+        tool.grbl._grbl_probe_run(op, SimpleNamespace(units=units), {0: (0.0, 0.0)}, 0.1,
+                                  round(travel_z * scale, 4), round(-2.9 * scale, 4), round(600.0 * scale, 4),
+                                  'G21' if units == 'MM' else 'G20', 20.0)
+        assert results[-1]['kind'] == 'probe', tool.app.inform.emit.call_args_list[-3:]
+        assert results[-1]['heights'][0] == pytest.approx(-1.0 * scale, abs=1e-3)
+        assert tool.grbl._grbl_recovery is None
+
+
+@pytest.mark.parametrize('units, retract, pulloff, directions', [
+    ('MM', 1.0, 0.5, ('xminus',)), ('IN', 0.2, 0.5, ('yplus',)),
+])
+def test_edge_probe_accepts_the_automatic_retract_of_the_adapter(units, retract, pulloff, directions, monkeypatch):
+    scale = 1.0 if units == 'MM' else 1.0 / 25.4
+    api = walled_api({0: (-1.0, 1.0), 1: (-1.0, 1.0)}, retract)
+    with probing_sender(api, units, monkeypatch) as (tool, op, results):
+        tool.grbl._grbl_edge_probe_run(op, units, directions, round(2.0 * scale, 4), round(3.0 * scale, 4),
+                                       round(600.0 * scale, 4), round(pulloff * scale, 4),
+                                       'G21' if units == 'MM' else 'G20', 20.0)
+        assert results[-1]['kind'] == 'edge', tool.app.inform.emit.call_args_list[-3:]
+        direction = directions[0]
+        contact = results[-1]['contact']['xy'.index(direction[0])]
+        assert contact == pytest.approx((1.0 if direction.endswith('plus') else -1.0) * scale, abs=1e-3)
+
+
+@pytest.mark.parametrize('kind', ['grid', 'edge'])
+def test_probe_refuses_a_stop_beyond_the_automatic_retract(kind, monkeypatch):
+    # the tool stands 1 mm back from the contact, 2 times the retract that the adapter states
+    monkeypatch.setattr(EcutSenderPort, 'probe_retract_mm', property(lambda self: 0.5), raising=False)
+    api = walled_api({0: (-1.0,), 2: (-1.0,)}, 1.0)
+    with probing_sender(api, 'MM', monkeypatch) as (tool, op, results):
+        if kind == 'grid':
+            tool.grbl._grbl_probe_run(op, SimpleNamespace(units='MM'), {0: (0.0, 0.0)}, 0.1, 2.0, -2.9, 60.0,
+                                      'G21', 20.0)
+        else:
+            tool.grbl._grbl_edge_probe_run(op, 'MM', ('xminus',), 2.0, 3.0, 60.0, 0.5, 'G21', 20.0)
+        assert results[-1]['kind'] == 'failed'

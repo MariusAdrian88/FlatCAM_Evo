@@ -150,8 +150,10 @@ def make_audit_tool(units='MM', storage=None, heights_valid=False, cls=None):
     tool.stream_ended_sig = MagicMock()
     tool.frame_ready_sig = MagicMock()
     tool.edge_probe_result_sig = MagicMock()
+    tool.work_zero_sent_sig = MagicMock()
     if isinstance(tool, ToolGCodeSender):
         tool.edge_probe_result_sig.emit.side_effect = tool._on_edge_probe_result
+        tool.work_zero_sent_sig.emit.side_effect = tool._on_work_zero_sent
     return tool
 
 

@@ -1,3 +1,4 @@
+import itertools
 import time
 import unittest
 
@@ -2116,6 +2117,51 @@ class TestStartupSafety(unittest.TestCase):
         self.assertFalse(tool.grbl._grbl_stream_dirty)
         self.assertNotIn(b'!', port.written)
         self.assertNotIn(b'\x18', port.written)
+
+    def spindle_sender(self, hal, startup, spindle):
+        """A homing machine after unlock, with the spindle line `spindle` sent."""
+        tool, port = self.sender(hal)
+        # each clock read is 1 s: the home cycle ends at once
+        port.peer.clock = itertools.count(port.peer.last_time).__next__
+        port.peer.settings[22] = 1
+        port.peer.startup_lines[0] = startup
+        for line in ('$X', spindle):
+            port.peer.write(line.encode() + b'\n')
+        port.peer.readlines()
+        return tool, port
+
+    def test_startup_speed_is_refused_while_the_spindle_turns(self):
+        for hal in (False, True):
+            for command in ('$H', '$C'):
+                with self.subTest(hal=hal, command=command):
+                    tool, port = self.spindle_sender(hal, 'S12000', 'M3 S500')
+                    op = tool.grbl._grbl_reserve('command', motion=True)
+                    text, status = tool.grbl._grbl_transact(op, command)
+                    self.assertEqual(status, 'error')
+                    self.assertIn('Stop the spindle first: the startup line $N0', text)
+                    self.assertNotIn(command.encode() + b'\n', port.written)
+                    self.assertEqual(port.peer.rpm, 500)
+
+    def test_startup_speed_with_the_spindle_off_and_other_startup_lines_still_home(self):
+        for hal in (False, True):
+            for startup, spindle in (('S12000', 'M5'), ('G21 G90', 'M3 S500')):
+                for command in ('$H', '$C'):
+                    with self.subTest(hal=hal, startup=startup, command=command):
+                        tool, port = self.spindle_sender(hal, startup, spindle)
+                        op = tool.grbl._grbl_reserve('command', motion=True)
+                        self.assertEqual(tool.grbl._grbl_transact(op, command)[1], 'ok')
+
+    def test_running_spindle_does_not_block_connect_or_quit_with_a_startup_speed(self):
+        for hal in (False, True):
+            with self.subTest(hal=hal):
+                tool, port = self.spindle_sender(hal, 'S12000', 'M3 S500')
+                tool.grbl._grbl_identity_pending = True
+                op = tool.grbl._grbl_reserve('units')
+                self.assertEqual(tool._grbl_read_after_connect(op), 'ok')
+                tool.grbl._grbl_release(op)
+                tool.stop_machine()
+                port.peer.write(b'$G\n')
+                self.assertIn(b'M5', b''.join(port.peer.readlines()))
 
     def test_console_can_leave_a_verified_check_from_a_later_operation(self):
         for hal in (False, True):

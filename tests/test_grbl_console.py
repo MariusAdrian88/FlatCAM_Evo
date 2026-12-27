@@ -6,11 +6,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import unittest
 import queue
+import random
 import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
+import pytest
 from PyQt6 import QtCore, QtGui, QtWidgets, QtTest
 
 import operator
@@ -19,6 +21,7 @@ from appPlugins.ToolGcodeSender.Sender import GrblConsole, WIDGET_ACTIONS
 import appPlugins.Common.grbl.grbl_client  # noqa: F401
 from tests.grbl_stream_helpers import CheckFake, make_stream_tool, make_levelled_stream_tool, \
     drop_console_event_filters
+from tests import test_levelling_tool as levelling_fake
 from tests.test_levelling_tool import FakeGrbl, fake_job
 from tests.test_grbl_sender_construct import make_app
 from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
@@ -4867,7 +4870,7 @@ class TestIOTab(unittest.TestCase):
         io.evaluate()
         self.feed(io, '<Idle|MPos:0,0,0|Ov:100,100,100>')
         with patch.object(type(fake), 'in_waiting', property(lambda p: 1)), \
-                patch.object(fake, 'read', side_effect=[b'\n'] * 2048):
+                patch.object(fake, 'read', return_value=b'\n'):
             io.on_output_requested('Spindle CW', True)
         self.assertNotIn('M3 S1000', fake.commands())
 
@@ -5768,6 +5771,88 @@ class TestPendantPage(unittest.TestCase):
                 # monitor only: no commands at all, also while the status is lost
                 engine.evaluate("show({connected: true, fresh: true, monitor_only: true}); markStatusUnavailable()")
                 self.assertFalse(engine.evaluate("usable('stop') || usable('estop')").toBool())
+
+
+class StepProbeGrbl(FakeGrbl):
+    """GRBL 1.1 that moves in whole motor steps and rounds every report like the firmware.
+
+    The probed hole is 3 mm to each side of work zero. `drift` (mm) moves the other axis of the PRB
+    record of the second probe.
+    """
+
+    def __init__(self, offset, spm, report_inches, drift=0.0):
+        super().__init__(report_inches=report_inches)
+        self.spm, self.offset, self.drift = spm, offset, drift
+        self.steps = [0, 0, 0]
+
+    def move(self, axis, mm):
+        self.steps[axis] = int(round(mm * self.spm))
+
+    def report(self, mm):
+        return ','.join(('%.4f' % (v / 25.4)) if self.report_inches else ('%.3f' % v) for v in mm)
+
+    def position(self):
+        return [steps / self.spm for steps in self.steps]
+
+    def _answer(self, cmd):
+        scale = 25.4 if self.units_word == 'G20' else 1.0
+        words = {word[0]: word[1:] for word in cmd.split()[1:]}
+        if cmd == '?':
+            self._send('<Idle|MPos:%s|FS:0,0>' % self.report(self.position()))
+        elif cmd == '$$':
+            self._send('$13=%d' % self.report_inches, *['$%d=%.3f' % (n, self.spm) for n in (100, 101, 102)], 'ok')
+        elif cmd == '$G':
+            self._send('[GC:G0 G54 G17 %s G90 G94 M5 M9 T0 F0 S0]' % self.units_word, 'ok')
+        elif cmd == '$#':
+            self._send('[G54:%s]' % self.report(self.offset), '[G92:%s]' % self.report((0, 0, 0)),
+                       '[TLO:%s]' % self.report((0,)), 'ok')
+        elif cmd in ('G20', 'G21'):
+            self.units_word = cmd
+            self._send('ok')
+        elif cmd.startswith('G0 '):
+            for index, axis in enumerate('XYZ'):
+                if axis in words:
+                    self.move(index, float(words[axis]) * scale + self.offset[index])
+            self._send('ok')
+        elif cmd.startswith('G38.2'):
+            index = 0 if 'X' in words else 1
+            axis = 'XY'[index]
+            sign = 1 if float(words[axis]) * scale + self.offset[index] > self.position()[index] else -1
+            self.move(index, self.offset[index] + 3.0 * sign)
+            contact = self.position()
+            self.probe_count += 1
+            if self.probe_count == 2:
+                contact[1 - index] += self.drift
+            self._send('[PRB:%s:1]' % self.report(contact), 'ok')
+        else:
+            self._send('ok')
+
+
+def centre_probe(units, spm, report_inches, seed, drift=0.0):
+    rnd = random.Random(seed)
+    offset = tuple(rnd.randrange(-200 * spm, -10 * spm) / spm for _ in range(3))
+    fake = StepProbeGrbl(offset, spm, report_inches, drift)
+    for index, work in enumerate((rnd.uniform(-.5, .5), rnd.uniform(-.5, .5), rnd.uniform(-2, -1))):
+        fake.move(index, work + offset[index])
+    tool = levelling_fake.TestGrblEdgeProbe()._tool(fake, units)
+    tool.on_grbl_center_probe()
+    levelling_fake.run_worker(tool)
+    return tool.edge_probe_result_sig.emit.call_args.args[0]['kind']
+
+
+@pytest.mark.parametrize('units, spm, report_inches, first_seed', [
+    ('IN', 400, False, 1), ('IN', 800, False, 9), ('IN', 1600, False, 16), ('IN', 800, True, 0),
+    ('MM', 320, False, 0)])
+def test_centre_probe_accepts_a_return_that_was_rounded_to_the_job_units(units, spm, report_inches, first_seed):
+    seeds = range(first_seed, first_seed + 6)
+    assert [centre_probe(units, spm, report_inches, seed) for seed in seeds] == ['center'] * 6
+
+
+@pytest.mark.parametrize('units, report_inches', [('IN', False), ('MM', False), ('MM', True)])
+def test_centre_probe_refuses_a_contact_off_the_probed_axis(units, report_inches):
+    # 2 report steps and the rounding of 4 inch decimals
+    drift = 2 * (0.00254 if report_inches else 0.001) + 0.00127
+    assert centre_probe(units, 3200, report_inches, 1, drift) == 'failed'
 
 
 if __name__ == '__main__':

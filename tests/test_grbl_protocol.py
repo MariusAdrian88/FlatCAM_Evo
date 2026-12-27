@@ -95,6 +95,8 @@ class TestStatusReport(unittest.TestCase):
             with self.subTest(state=state):
                 self.assertIsNone(parse_grbl_status_state('<%s|MPos:0,0,0>' % state))
                 self.assertIsNone(parse_grbl_status_report('<%s|MPos:0,0,0>' % state))
+        # 2 reports with lost bytes between them confirm no state
+        self.assertIsNone(parse_grbl_status_state('<Idle|MPos:0,0<Run|MPos:1,0,0>'))
         for state in ('Check', 'Hold:0', 'Door:3', 'Tool', 'Home'):
             self.assertIsNotNone(parse_grbl_status_report('<%s|MPos:0,0,0>' % state))
 
@@ -508,6 +510,29 @@ class TestSplitArcs(unittest.TestCase):
         self.assertEqual(count, 0)
         self.assertEqual(out, lines)
         self.assertEqual(source_index, [0, 1, 2, 3])
+
+    def test_line_numbered_arc_is_split(self):
+        start = 'G0 X0 Y0 Z0'
+        out, count, _index, unsplit = SenderGen.split_arcs([start, 'N10 G2 X10 Y0 I5 J0 F100'], 'MM', 1.0)
+        self.assertEqual((count, unsplit), (1, []))
+        self.assertEqual(out, SenderGen.split_arcs([start, 'G2 X10 Y0 I5 J0 F100'], 'MM', 1.0)[0])
+
+    def test_arc_after_an_origin_write(self):
+        tail = ['G90', 'G0 Z5', 'G0 X10 Y10', 'G1 Z0 F100', 'G2 X20 Y10 I5 J0']
+        for write in ('G92 Z1', 'G92 X0 Y0', 'G10 L20 P1 Z0', 'G10 L2 P2 Z0', 'G10 L20 P1 X0 Y0', 'G92.1'):
+            with self.subTest(write=write):
+                lines = ['G90', 'G0 X0 Y0 Z5', write] + tail
+                out, count, _index, unsplit = SenderGen.split_arcs(lines, 'MM', 1.0)
+                self.assertEqual((count, unsplit), (1, []))
+                self.assertEqual(out[:len(lines) - 1], lines[:-1])
+                self.assertIn('Z0', out[-1])
+                self.assertIn('X20', out[-1])
+        # the position after the write is not set again, or a frame change that stays: no split
+        for before in (['G92 X0 Y0'], ['G92.1'], ['G52 X5', 'G0 X0 Y0 Z0'], ['G51 X0 Y0 P2', 'G0 X0 Y0 Z0'],
+                       ['G92 X0', 'G91', 'G1 X1'], ['o100 call', 'G0 X0 Y0 Z0']):
+            with self.subTest(before=before):
+                lines = ['G0 X0 Y0 Z0'] + before + ['G2 X10 Y0 I5 J0']
+                self.assertEqual(SenderGen.split_arcs(lines, 'MM', 1.0)[3], [len(lines) - 1])
 
     def test_arc_with_a_axis_is_refused_with_its_cause(self):
         source = 'G21\nG17\nG0 X0 Y0\nG2 X10 Y0 I5 J0 A5\n'

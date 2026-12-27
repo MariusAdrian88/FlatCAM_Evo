@@ -256,6 +256,8 @@ class EcutGcodeEngine:
         self._line_running = False
         self._line_feed_request = None      # a feed override given while a single line runs
         self._held_modal = None             # the spindle words at a hold, before a manual command changed them
+        self._save_failed = False           # the last write of the settings file failed
+        self.on_save_failed = None          # callable(reason): tells the operator, once per failure
         self.program_line = self.program_lines = 0  # sent lines of the running prepared program
         self._check_snapshot = None
         self._parser = _Parser(position=self._measured_position())
@@ -369,6 +371,21 @@ class EcutGcodeEngine:
             temporary = self.settings_path.with_suffix(self.settings_path.suffix + '.tmp')
             temporary.write_text(json.dumps(data, allow_nan=False), encoding='utf-8')
             temporary.replace(self.settings_path)
+
+    def _save_or_warn(self):
+        """A save that no refusal can report: a locked file must not stop a job.
+
+        The values stay in memory and every later save writes all of them. The operator is told once per failure.
+        """
+        try:
+            self._save()
+        except OSError as error:
+            # not a reply line: a drain before a command drops those
+            if not self._save_failed and self.on_save_failed is not None:
+                self.on_save_failed(error.strerror or type(error).__name__)
+            self._save_failed = True
+        else:
+            self._save_failed = False
 
     def _load(self):
         try:
@@ -674,7 +691,7 @@ class EcutGcodeEngine:
                 self._rapid_override = self._spindle_override = 100
                 self.api.feed_override = 1
                 self.api.rate_limit = 1
-        self._save()
+        self._save_or_warn()
         return [*record, 'ok']
 
     def _program_state(self, parser=None, wcs=None, stored=None):
@@ -835,7 +852,7 @@ class EcutGcodeEngine:
                 self._live_spindle = (spindle, speed)
                 self._parser.spindle, self._parser.speed = spindle, speed
                 try:
-                    self._save()
+                    self._save_or_warn()
                     self._check_stop(marker)
                     if batch.coolant and not self.check_mode:
                         self._execute((), batch.coolant, marker)
@@ -846,7 +863,7 @@ class EcutGcodeEngine:
                         self._parser, self._wcs, self._stored = previous
                         self._outputs_stopped()
                         if changed:
-                            self._save()
+                            self._save_or_warn()
                 if not self.check_mode:
                     self._active_parser = self._parser
                     self._execute(list(batch.lines), (), marker)
@@ -861,7 +878,7 @@ class EcutGcodeEngine:
                     self._program_feed_request = None
                     self.api.feed_override = 1
                     self.api.rate_limit = 1
-                self._save()
+                self._save_or_warn()
         finally:
             self.api._spindle_action_callback = previous_spindle_callback
             self._active_parser = None
@@ -1156,6 +1173,11 @@ class EcutGcodeEngine:
                 if len(axes) != 1 or next(iter(axes)) > 2:
                     raise GcodeError(26 if not axes else 20, 'Probe requires exactly one X, Y or Z word')
                 axis = next(iter(axes))
+                if not self.check_mode:   # no motion in a check: the position after its probe is not known
+                    try:
+                        self.api.probe_counts(axis, target[axis] - self.api.logical_position_mm()[axis])
+                    except EcutError as error:
+                        raise GcodeError(33, str(error)) from error
                 lines.append(f'G21 G90 G38.2 {"XYZ"[axis]}{target[axis]:.9f} F{feed:.9f}')
                 parser.position = target
                 parser.motion = 1  # a probe runs only where the block says so
@@ -1449,7 +1471,7 @@ class EcutGcodeEngine:
             rows = [f'[G{54+i}:{self._coordinates(v)}]' for i, v in enumerate(self._wcs)]
             rows += [f'[G{28+i*2}:{self._coordinates(v)}]' for i, v in enumerate(self._stored)]
             return rows + [f'[G92:{self._coordinates(self._parser.g92)}]',
-                           f'[TLO:{self._report_value(self._parser.tlo):.3f}]',
+                           f'[TLO:{self._length_text(self._parser.tlo)}]',
                            self._probe_report(),
                            'ok']
         if text == '$C':
@@ -1497,7 +1519,7 @@ class EcutGcodeEngine:
                 raise GcodeError(20, 'Startup blocks cannot wait for M0/M6 confirmation')
             self._validated_plan(match[2])
             self._startup[int(match[1])] = match[2]
-            self._save()
+            self._save_or_warn()
             return ['ok']
         if text.startswith('$RST='):
             if self.check_mode or self.api.state != State.IDLE:
@@ -1513,7 +1535,7 @@ class EcutGcodeEngine:
                 self._wcs, self._stored = [[0.] * 4 for _ in range(6)], [[0.] * 4 for _ in range(2)]
             if kind == '*':
                 self._startup = ['', '']
-            self._save()
+            self._save_or_warn()
             return ['[MSG:E-Cut PC settings restored; board EEPROM unchanged]', 'ok']
         match = re.fullmatch(r'\$(\d+)=([-+]?(?:\d+(?:\.\d*)?|\.\d+))', text)
         if match:
@@ -1583,7 +1605,7 @@ class EcutGcodeEngine:
                 self._host[key] = 0
             else:
                 raise GcodeError(20, 'Unsupported reporting mask or synchronized laser mode')
-            self._save()
+            self._save_or_warn()
             return
         candidate = copy.deepcopy(self.api.config)
         self._candidate_setting(candidate, key, value)
@@ -1603,13 +1625,13 @@ class EcutGcodeEngine:
                     snapshot['axes'][key - 140]['deceleration_mm_s2'] = value or None
                 self.api._initialized_config = snapshot
             self._native[key] = value
-            self._save()
+            self._save_or_warn()
             return
         self._push_or_restore(previous, set(self.api.homed_axes))
         self._native[key] = value
         self._parser.spindle, self._parser.coolant = 5, set()
         self._parser.position = self._measured_position()
-        self._save()
+        self._save_or_warn()
 
     @staticmethod
     def _candidate_setting(candidate, key, value):
@@ -1646,12 +1668,13 @@ class EcutGcodeEngine:
         else:
             raise GcodeError(20, f'Setting ${key} has no verified equivalent on E-Cut')
 
-    def _report_value(self, value):
-        return value / 25.4 if self._host[13] else value
+    def _length_text(self, value):
+        # as GRBL prints it: the Sender takes this step (.0001 inch or .001 mm) as the tolerance of its checks
+        return f'{value / 25.4:.4f}' if self._host[13] else f'{value:.3f}'
 
     def _coordinates(self, values):
         # A is a rotary axis in degrees: the inch report mode does not scale it
-        return ','.join(f'{v if i == 3 else self._report_value(v):.3f}'
+        return ','.join(f'{v:.3f}' if i == 3 else self._length_text(v)
                         for i, v in enumerate(values[:self._axis_count()]))
 
     def status_report(self, state=None):

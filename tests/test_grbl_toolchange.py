@@ -16,6 +16,8 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import pytest
+import serial
 from PyQt6 import QtWidgets
 from shapely import Point
 
@@ -29,7 +31,7 @@ from appPlugins.ToolGcodeSender.ToolChange import (
 from appPlugins.Common.grbl.grbl_protocol import parse_grbl_modal
 from appPlugins.ToolGcodeSender import SenderGen
 from tests.test_levelling_tool import FakeGrbl, fake_job, make_audit_tool
-from tests.grbl_stream_helpers import make_stream_tool
+from tests.grbl_stream_helpers import make_levelled_stream_tool, make_stream_tool
 
 
 def options(mode=PLATE_FIXED, **changes):
@@ -1750,6 +1752,371 @@ class TestRefusedToolResume(unittest.TestCase):
         tool.ui.hold_button.setDisabled.reset_mock()
         tool._on_status_report({'state': 'Tool'})
         tool.ui.hold_button.setDisabled.assert_not_called()
+
+
+class OffsetBench(FakeGrbl):
+    """A GRBL with G54 and G55 and a tool of a given length. Tool tip Z = spindle Z - length (mm)."""
+    SURFACE = -60.0     # tool tip on the board surface, machine Z
+    THICK = 1.5         # removable plate
+
+    def __init__(self, job_wcs):
+        super().__init__()
+        self.length = 30.0
+        self.pos = [0.0, 0.0, 0.0]
+        self.offsets = {'G54': -5.0, 'G55': -20.0, job_wcs: self.SURFACE + self.length}
+        self.active = 'G54'
+
+    def _answer(self, cmd):
+        words = dict(re.findall(r'([A-Z])(-?\d+\.?\d*)', cmd))
+        if cmd == '?':
+            self._send('<Idle|MPos:%.3f,%.3f,%.3f|FS:0,0|WCO:0,0,%.3f>' %
+                       (tuple(self.pos) + (self.offsets[self.active],)))
+        elif cmd == '$G':
+            self._send('[GC:G0 %s G17 G21 G90 G94 M5 M9 T0 F0 S0]' % self.active, 'ok')
+        elif cmd == '$#':
+            self._send(*(['[%s:0,0,%.3f]' % item for item in self.offsets.items()] +
+                         ['[G92:0,0,0]', '[TLO:0]', 'ok']))
+        elif cmd.startswith('$') or cmd in ('!', '~', '\x18', ''):
+            super()._answer(cmd)
+        elif cmd.startswith('G10'):
+            z = float(words['Z'])
+            self.offsets['G%d' % (53 + int(words['P']))] = self.pos[2] - z if words['L'] == '20' else z
+            self._send('ok')
+        elif cmd.startswith('G38.2'):
+            self.pos[2] = self.SURFACE + self.THICK + self.length
+            self._send('[PRB:%.3f,%.3f,%.3f:1]' % tuple(self.pos), 'ok')
+        else:
+            found = re.search(r'G5[45]', cmd)
+            if found:
+                self.active = found.group()
+            if 'Z' in words and words.get('G') != '4':
+                self.pos[2] = float(words['Z']) + self.offsets[self.active]
+            self._send('ok')
+
+
+@pytest.mark.parametrize('action', ['measure', 'apply', 'zero', 'dro'])
+@pytest.mark.parametrize('job_wcs, other', [('G54', 'G55'), ('G55', 'G54')])
+def test_tool_pause_sets_work_z_only_in_the_offset_of_the_job(action, job_wcs, other):
+    """Resume restores the offset of the job: a Z written to another one leaves the Z of the old tool."""
+    fake = OffsetBench(job_wcs)
+    program = 'G21 G90 %s\nG0 Z5\nG0 X0 Y0\nG1 Z-1 F100\nG0 Z5\nT2 M6\nG0 X10\nG1 Z-1\nM30\n' % job_wcs
+    tool = make_stream_tool(fake, source=program)
+    tool.app.app_units = tool.units = 'MM'
+    tool.app.options = options(PLATE_REMOVABLE if action in ('measure', 'apply') else PLATE_NONE,
+                               tools_grbl_status_ms=20, tools_grbl_m6_policy='pause',
+                               tools_grbl_toolchange_thickness=OffsetBench.THICK)
+    tool.app.collection.get_by_name.return_value.z_move = 5.0
+    tool._ecut_settings_capable = lambda port: False
+    tool.toolchange = ToolChangeMeasurement()
+    tool._toolchange_session_id, tool._toolchange_request_id = 1, 0
+    tool._toolchange_busy, tool._toolchange_action = False, None
+    tool.ui.toolchange_widget = MagicMock()
+    tool.toolchange_result_sig = MagicMock()
+    tool.toolchange_result_sig.emit.side_effect = tool._on_toolchange_result
+    tool.on_start()
+    assert tool._tool_pause is not None, tool.app.inform.emit.call_args_list
+    fake.length = 37.0
+    fake.pos[2] = -2.0 if action in ('measure', 'apply') else fake.SURFACE + fake.length
+
+    def set_z():
+        if action == 'zero':
+            tool.on_grbl_zero('z')
+        elif action == 'dro':
+            tool.set_work_position({'Z': 0.0})
+        else:
+            if action == 'measure':
+                tool.on_toolchange_measure()
+            tool.on_toolchange_apply()
+
+    if action == 'apply':
+        tool.on_toolchange_measure()
+    fake.active = other      # typed in the console; the Sender has not read it
+    before, offsets = len(fake.written), dict(fake.offsets)
+    set_z()
+    assert not [c for c in fake.commands()[before:] if c.startswith(('G10', 'G38', 'G0', 'G1 '))]
+    assert fake.offsets == offsets
+    told = [str(call) for call in tool.app.inform.emit.call_args_list + tool.ui.toolchange_widget.mock_calls]
+    assert any(job_wcs in text and other in text for text in told), told
+
+    fake.active = job_wcs
+    set_z()
+    if action in ('measure', 'apply'):
+        tool.on_toolchange_acknowledge()
+    tool._on_resume_button()
+    assert tool._tool_pause is None
+    assert fake.pos[2] - fake.length - fake.SURFACE == pytest.approx(-1.0)
+
+
+def pause_bench(program, job_wcs='G54', mode=PLATE_NONE, action_tool=True):
+    """A job of OffsetBench paused at its M6, with a tool 7 mm longer put in."""
+    fake = OffsetBench(job_wcs)
+    tool = make_stream_tool(fake, source=program)
+    tool.app.app_units = tool.units = 'MM'
+    tool.app.options = options(mode, tools_grbl_status_ms=20, tools_grbl_m6_policy='pause',
+                               tools_grbl_toolchange_thickness=OffsetBench.THICK)
+    tool.app.collection.get_by_name.return_value.z_move = 5.0
+    tool._ecut_settings_capable = lambda port: False
+    tool.toolchange = ToolChangeMeasurement()
+    tool._toolchange_session_id, tool._toolchange_request_id = 1, 0
+    tool._toolchange_busy, tool._toolchange_action = False, None
+    tool.ui.toolchange_widget = MagicMock()
+    tool.toolchange_result_sig = MagicMock()
+    tool.toolchange_result_sig.emit.side_effect = tool._on_toolchange_result
+    tool.on_start()
+    assert tool._tool_pause is not None, tool.app.inform.emit.call_args_list
+    fake.length = 37.0
+    fake.pos[2] = -2.0 if mode == PLATE_REMOVABLE else fake.SURFACE + fake.length
+    return tool, fake
+
+
+def told(tool):
+    return [str(call) for call in tool.app.inform.emit.call_args_list + tool.ui.toolchange_widget.mock_calls]
+
+
+@pytest.mark.parametrize('action', ['zero', 'dro', 'measure'])
+def test_tool_pause_z_in_an_offset_that_the_rest_of_the_job_selects(action):
+    """The job goes on in G54 and then selects G55: G55 needs the new Z too. A plate sets 1 Z, so it stays refused."""
+    program = 'G21 G90 G54\nG0 Z5\nG0 X0 Y0\nG1 Z-1 F100\nG0 Z5\nT2 M6\nG1 Z-1\nG0 Z5\nG55\nG1 Z-1\nM30\n'
+    tool, fake = pause_bench(program, mode=PLATE_REMOVABLE if action == 'measure' else PLATE_NONE)
+    fake.active, before = 'G55', len(fake.written)
+    if action == 'zero':
+        tool.on_grbl_zero('z')
+    elif action == 'dro':
+        tool.set_work_position({'Z': 0.0})
+    else:
+        tool.on_toolchange_measure()
+    written = [c for c in fake.commands()[before:] if c.startswith(('G10', 'G38'))]
+    if action == 'measure':
+        assert written == []
+    else:
+        assert written == ['G10 L20 P2 Z0']
+        assert any('G55' in text and 'G54' in text and 'WARNING' in text for text in told(tool)), told(tool)
+
+
+@pytest.mark.parametrize('case', ['unknown_offset', 'error_reply', 'sent', 'lost_reply'])
+def test_a_refused_zero_keeps_the_height_map_the_plate_reference_and_the_session(case):
+    replies = {'$G': ['[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]', 'ok']}
+    if case == 'unknown_offset':
+        replies['$G'] = ['error:9']
+    elif case == 'error_reply':
+        replies['G10'] = ['error:9']
+    fake = FakeGrbl(replies=replies)
+    tool, target = make_levelled_stream_tool(fake)
+    tool.app.options = options(PLATE_FIXED, tools_grbl_status_ms=20)
+    tool.toolchange = ToolChangeMeasurement()
+    tool.toolchange.reference = {'x': 0.0}
+    tool._toolchange_session_id, tool._toolchange_request_id = 1, 0
+    tool._toolchange_busy, tool._toolchange_action = False, None
+    tool.ui.toolchange_widget = MagicMock()
+    if case == 'lost_reply':
+        write = fake.write
+
+        def lose(data):
+            if data.startswith(b'G10'):
+                raise serial.SerialException('gone')
+            write(data)
+
+        fake.write = lose
+    tool.set_work_position({'Z': 0.0})
+    dropped = case in ('sent', 'lost_reply')
+    assert tool.levelling.al_heights_valid is not dropped
+    assert (tool.toolchange.reference is None) is dropped
+    if not dropped:
+        assert tool._toolchange_session_id == 1
+
+
+def test_a_refused_apply_keeps_the_measurement():
+    program = 'G21 G90 G54\nG0 Z5\nG0 X0 Y0\nG1 Z-1 F100\nG0 Z5\nT2 M6\nG1 Z-1\nM30\n'
+    tool, fake = pause_bench(program, mode=PLATE_REMOVABLE)
+    tool.on_toolchange_measure()
+    query = tool.grbl._grbl_query_status
+    tool.grbl._grbl_query_status = lambda op: '<Hold:0|MPos:0,0,0|FS:0,0>'
+    before = len(fake.written)
+    tool.on_toolchange_apply()
+    assert not [c for c in fake.commands()[before:] if c.startswith('G10')]
+    tool.grbl._grbl_query_status = query
+    tool.on_toolchange_apply()
+    assert [c for c in fake.commands()[before:] if c.startswith('G10 L2 P1')]
+
+
+def map_height(x, y):
+    """The bilinear height of make_storage() in mm."""
+    ix, iy = int(x >= 5), int(y >= 5)
+    u, v = x / 5.0 - ix, y / 5.0 - iy
+
+    def h(i, j):
+        return 0.05 * i + 0.1 * j + (0.05 if i == j == 1 else 0.0)
+
+    return ((h(ix, iy) * (1 - u) + h(ix + 1, iy) * u) * (1 - v) +
+            (h(ix, iy + 1) * (1 - u) + h(ix + 1, iy + 1) * u) * v)
+
+
+@pytest.mark.parametrize('route', ['button', 'dro', 'error_reply', 'no_offsets_after'])
+def test_z_zero_at_the_tool_pause_of_a_levelled_job(route):
+    """A new tool needs a new Z zero; the shape of the board stays. Without proof of the offset the map is retired."""
+    text = ('G21\nG90\nG94\nG00 Z2.0000\nG00 X1.0000 Y1.0000\nG01 Z-0.1000 F300.0000\nG01 X3.0000 Y1.0000\n'
+            'G00 Z2.0000\nT2 M6\nM0\nG00 X5.0000 Y2.0000\nG01 Z-0.1000\nG01 X7.0000 Y4.0000\n'
+            'G01 X9.0000 Y6.0000\nM05\nM2\n')
+    fake = OffsetBench('G54')
+    tool, target = make_levelled_stream_tool(fake, text=text, frame=('G54', (0.0, 0.0, -30.0), False))
+    target.z_move = 5.0
+    tool.grbl._grbl_report_inches = False
+    tool.app.options['tools_grbl_m6_policy'] = 'pause'
+    tool.ui.toolchange_widget = MagicMock()
+    tool.on_start()
+    assert tool._tool_pause is not None, told(tool)
+    fake.length = 37.0
+    fake.pos[2] = fake.SURFACE + fake.length      # touch off at X0 Y0, where the map is 0
+    answer = fake._answer
+    if route == 'error_reply':
+        fake._answer = lambda cmd: fake._send('error:9') if cmd.startswith('G10') else answer(cmd)
+    elif route == 'no_offsets_after':
+        fake._answer = lambda cmd: (fake._send('error:9') if cmd == '$#' and any(
+            c.startswith('G10') for c in fake.commands()) else answer(cmd))
+    if route == 'dro':
+        tool.set_work_position({'Z': 0.0})
+    else:
+        tool.on_grbl_zero('z')
+    fake._answer = answer
+    if route in ('error_reply', 'no_offsets_after'):
+        assert tool.levelling.al_heights_valid is (route == 'error_reply')
+        return
+    assert any('WARNING' in line and 'height map' in line for line in told(tool)), told(tool)
+    before = len(fake.written)
+    tool._on_resume_button()
+    assert tool._tool_pause is None, told(tool)
+    position, cuts = {}, {}
+    for line in fake.commands()[before:]:
+        words = {k: float(v) for k, v in re.findall(r'([XYZ])(-?\d+\.?\d*)', line)}
+        position.update(words)
+        if line.startswith(('G01', 'G1')) and {'X', 'Y'} & set(words):
+            x, y = position['X'], position['Y']
+            tip = position['Z'] + fake.offsets['G54'] - fake.length - fake.SURFACE
+            cuts[(x, y)] = tip - map_height(x, y)
+    assert {(7.0, 4.0), (9.0, 6.0)} <= set(cuts), fake.commands()[before:]
+    assert all(depth == pytest.approx(-0.1, abs=1e-3) for depth in cuts.values()), cuts
+    z_down = [line for line in fake.commands()[before:] if line.startswith(('G01 Z', 'G1 Z'))]
+    plunge = float(re.search(r'Z(-?[\d.]+)', z_down[-1]).group(1))
+    assert plunge + fake.offsets['G54'] - fake.length - fake.SURFACE - map_height(5, 2) == pytest.approx(-0.1, abs=1e-3)
+
+
+@pytest.mark.parametrize('case, at, typed, accepted', [
+    ('zero', (10, 0), None, False),
+    ('all', (10, 0), None, False),
+    ('dro 0', (10, 0), 0.0, False),
+    ('outside the map', (20, 0), None, False),
+    ('no position', (0, 0), None, False),
+    ('dro h', (10, 0), 0.1, True),
+    ('dro other', (10, 0), 0.5, True),
+])
+def test_z_zero_where_the_height_map_of_a_levelled_job_is_not_zero(case, at, typed, accepted):
+    """The levelled cuts are Z + h(x, y) - reference: a Zero where that is not 0 moves every cut by it."""
+    text = ('G21\nG90\nG94\nG00 Z2.0000\nG00 X1.0000 Y1.0000\nG01 Z-0.1000 F300.0000\n'
+            'G01 X3.0000 Y1.0000\nG00 Z2.0000\nT2 M6\nM0\nG00 X5.0000 Y2.0000\nG01 Z-0.1000\n'
+            'G01 X7.0000 Y4.0000\nG01 X9.0000 Y6.0000\nM05\nM2\n')
+    fake = OffsetBench('G54')
+    tool, target = make_levelled_stream_tool(fake, text=text, frame=('G54', (0.0, 0.0, -30.0), False))
+    target.z_move = 5.0
+    tool.grbl._grbl_report_inches = False
+    tool.app.options['tools_grbl_m6_policy'] = 'pause'
+    tool.ui.toolchange_widget = MagicMock()
+    tool.on_start()
+    assert tool._tool_pause is not None, told(tool)
+    fake.length = 37.0
+    height = map_height(*at) if at[0] <= 10 else 0.0
+    fake.pos = [float(at[0]), float(at[1]), fake.SURFACE + fake.length + height]     # the tool touches the board
+    if case == 'no position':
+        answer = fake._answer
+        fake._answer = lambda cmd: fake._send('<Idle|FS:0,0>') if cmd == '?' else answer(cmd)
+    offset, before = fake.offsets['G54'], len(fake.written)
+    tool.app.inform.emit.reset_mock()
+    if typed is not None:
+        tool.set_work_position({'Z': typed})
+    else:
+        tool.on_grbl_zero('all' if case == 'all' else 'z')
+    errors = [line for line in told(tool) if 'ERROR' in line]
+    if not accepted:
+        assert not any(c.startswith('G10') for c in fake.commands()[before:]) and fake.offsets['G54'] == offset
+        assert tool.levelling.al_heights_valid and tool._tool_pause is not None
+        wanted = {'outside the map': 'outside', 'no position': 'not known'}.get(case, '0.1000')
+        assert any(wanted in line for line in errors), told(tool)
+        return
+    assert not errors and tool.levelling.al_heights_valid, told(tool)
+    assert any('0.1000' in line for line in told(tool)) is (case == 'dro other'), told(tool)
+    before = len(fake.written)
+    tool._on_resume_button()
+    position, cuts = {}, {}
+    for line in fake.commands()[before:]:
+        words = {k: float(v) for k, v in re.findall(r'([XYZ])(-?\d+\.?\d*)', line)}
+        position.update(words)
+        if line.startswith(('G01', 'G1')) and {'X', 'Y'} & set(words):
+            x, y = position['X'], position['Y']
+            tip = position['Z'] + fake.offsets['G54'] - fake.length - fake.SURFACE
+            cuts[(x, y)] = tip - map_height(x, y)
+    # the plunge at (5, 2) and 2 cuts
+    plunge = [line for line in fake.commands()[before:] if line.startswith(('G01 Z', 'G1 Z'))][-1]
+    cuts[(5.0, 2.0)] = (float(re.search(r'Z(-?[\d.]+)', plunge).group(1)) + fake.offsets['G54'] - fake.length -
+                        fake.SURFACE - map_height(5, 2))
+    assert {(7.0, 4.0), (9.0, 6.0)} <= set(cuts), fake.commands()[before:]
+    wrong = 0.1 - (typed or 0.0) if at == (10, 0) else 0.0       # the typed value moves all cuts
+    assert all(depth == pytest.approx(-0.1 + wrong, abs=1e-3) for depth in cuts.values()), cuts
+
+
+@pytest.mark.parametrize('case', ['same map', 'high touch', 'new map', 'new frame'])
+def test_the_next_tool_pause_after_a_kept_height_map(case):
+    """The map that a Zero keeps is the map of the rest of the job: the next M6 checks Z and resumes with it."""
+    text = ('G21\nG90\nG94\nG00 Z2.0000\nG00 X1.0000 Y1.0000\nG01 Z-0.1000 F300.0000\nG01 X3.0000 Y1.0000\n'
+            'G00 Z2.0000\nT2 M6\nM0\nG00 X5.0000 Y2.0000\nG01 Z-0.1000\nG00 Z2.0000\nT3 M6\nM0\n'
+            'G00 X7.0000 Y4.0000\nG01 Z-0.1000\nM05\nM2\n')
+    fake = OffsetBench('G54')
+    tool, target = make_levelled_stream_tool(fake, text=text, frame=('G54', (0.0, 0.0, -30.0), False))
+    target.z_move = 5.0
+    tool.grbl._grbl_report_inches = False
+    tool.app.options['tools_grbl_m6_policy'] = 'pause'
+    tool.ui.toolchange_widget = MagicMock()
+    tool.on_start()
+    fake.length = 37.0
+    fake.pos = [0.0, 0.0, fake.SURFACE + fake.length]
+    tool.on_grbl_zero('z')
+    tool._on_resume_button()
+    pause = tool._tool_pause
+    assert pause is not None and pause.index > 10, told(tool)
+    fake.length = 25.0
+    if case == 'high touch':
+        fake.pos = [10.0, 0.0, fake.SURFACE + fake.length + 0.1]
+        offset = fake.offsets['G54']
+        tool.on_grbl_zero('z')
+        assert fake.offsets['G54'] == offset and any('ERROR' in t and '0.1000' in t for t in told(tool)), told(tool)
+    elif case == 'new map':
+        tool.levelling._al_on_height_map_ready(target)
+    elif case == 'new frame':
+        tool.levelling._al_map_frame = ('G54', (1.0, 0.0, -23.0), False)
+    if case in ('new map', 'new frame'):
+        before = len(fake.written)
+        tool._on_resume_button()
+        assert tool._tool_pause is pause
+        assert not [c for c in fake.commands()[before:] if c.startswith('G')]
+        return
+    fake.pos = [0.0, 0.0, fake.SURFACE + fake.length]
+    tool.on_grbl_zero('z')
+    before = len(fake.written)
+    tool._on_resume_button()
+    assert tool._tool_pause is None, told(tool)
+    plunge = [c for c in fake.commands()[before:] if c.startswith(('G01 Z', 'G1 Z'))][-1]
+    tip = float(re.search(r'Z(-?[\d.]+)', plunge).group(1)) + fake.offsets['G54'] - fake.length - fake.SURFACE
+    assert tip - map_height(7, 4) == pytest.approx(-0.1, abs=1e-3)
+
+
+def test_resume_after_a_refused_measure_asks_for_the_plate_without_a_false_claim():
+    program = 'G21 G90 G54\nG0 Z5\nG0 X0 Y0\nG1 Z-1 F100\nG0 Z5\nT2 M6\nG1 Z-1\nM30\n'
+    tool, fake = pause_bench(program, mode=PLATE_REMOVABLE)
+    tool.grbl._grbl_query_status = MagicMock(return_value='<Idle|MPos:0,0,0|FS:0,0|Pn:P>')
+    tool.on_toolchange_measure()
+    tool._machine_question = MagicMock(return_value=False)
+    tool._on_resume_button()
+    question = tool._machine_question.call_args.args[1]
+    assert 'plate' in question and 'was measured' not in question, question
+    assert tool._tool_pause is not None
 
 
 if __name__ == '__main__':

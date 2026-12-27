@@ -146,6 +146,8 @@ def test_machine_connection_reports_native_refusal(subtests):
             sender._continuous_jog = None
             sender._stream_job = None
             sender._spindle_unknown = False
+            sender._stop_tried = (None, 0.0)     # no Stop or Reset before this Disconnect
+            sender._controller_silent = lambda: ToolGCodeSender._controller_silent(sender)
             sender._grbl_stop_phase = sender.grbl._grbl_reset_pending = sender.grbl._grbl_stream_dirty = False
             sender.grbl._controller_state = 'Hold' if situation == 'held' else 'Idle'
             action = 'disconnect'
