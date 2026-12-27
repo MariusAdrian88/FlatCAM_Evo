@@ -2057,11 +2057,14 @@ class GrblClient:
 
     @classmethod
     def _grbl_benign_startup(cls, line):
-        """Only modal selections and output-off words; no motion, stored edits, outputs-on or plugins."""
+        """
+        Only modal selections, S and F values and output-off words; no motion, stored edits, outputs-on or plugins.
+        G0 and G1 without an axis word only select the motion mode. An axis word is no word of the list.
+        """
         command = cls._grbl_startup_command(line)
-        words = re.findall(r'[GM]\d+(?:\.\d+)?', command)
-        return ''.join(words) == command and all(word in (
-            'G17', 'G18', 'G19', 'G20', 'G21', 'G40', 'G49', 'G54', 'G55', 'G56', 'G57', 'G58', 'G59',
+        words = re.findall(r'[GMSF]\d+(?:\.\d+)?', command)
+        return ''.join(words) == command and all(word[0] in 'SF' or word in (
+            'G0', 'G00', 'G1', 'G01', 'G61', 'G17', 'G18', 'G19', 'G20', 'G21', 'G40', 'G49', 'G54', 'G55', 'G56', 'G57', 'G58', 'G59',
             'G80', 'G90', 'G91', 'G93', 'G94', 'M5', 'M9') for word in words)
 
     def _grbl_verify_startup(self, op):

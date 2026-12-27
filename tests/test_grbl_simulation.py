@@ -2077,7 +2077,7 @@ class TestStartupSafety(unittest.TestCase):
 
     def test_benign_startup_allows_motion_free_check_and_discovery(self):
         for hal in (False, True):
-            for startup in ('', 'G21 G90 G17 M5 M9'):
+            for startup in ('', 'G21 G90 G17 M5 M9', 'G0 G54 G17 G21 G90 G94 F500 S1000'):
                 with self.subTest(hal=hal, startup=startup):
                     tool, port = self.sender(hal, startup)
                     op = tool.grbl._grbl_reserve('command', motion=True)

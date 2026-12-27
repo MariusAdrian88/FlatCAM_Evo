@@ -586,6 +586,50 @@ def test_pendant_resume_rechecks_after_plate_question(change):
     assert (b'~' in fake.written + replacement.written) is (change is None)
 
 
+@pytest.mark.parametrize('change', [None, 'monitor', 'machine'])
+def test_pendant_resume_survives_a_long_preparation_but_no_change(change):
+    tool, fake = coolant_pause(coolant_program(''))
+    tool._pendant, tool._pendant_data = MagicMock(), {}
+    tool._pendant_set(connected=True, report_time=tool._pendant_now(), report_session=tool._pendant_session())
+    args = {'seq': SenderPendant.PendantServer.state_number(), 'machine': tool._pendant_machine(),
+            'received': tool._pendant_now()}
+    prepare = tool._prepare_tool_resume
+
+    def long_check(*a, **k):
+        prepared = prepare(*a, **k)
+        args['seq'] -= 60000        # the check of a long job took a minute
+        tool._pendant_set(report_time=tool._pendant_now() - 60)
+        if change == 'monitor':
+            tool.app.options['tools_grbl_pendant_monitor_only'] = True
+        elif change == 'machine':
+            tool._pendant_generation += 1
+        return prepared
+
+    tool._prepare_tool_resume = long_check
+    start = len(fake.written)
+    tool._on_pendant_request('resume', args, tool._pendant_generation, tool._pendant_session())
+    assert (b'X30\n' in fake.written[start:]) is (change is None)
+    assert (tool._tool_pause is None) is (change is None)
+
+
+def test_pendant_resume_tells_that_the_plate_question_took_too_long():
+    tool, fake = tool_setup(PLATE_REMOVABLE)
+    in_job(tool, fake, 'Hold')
+    tool._pendant, tool._pendant_data = MagicMock(), {}
+    tool._pendant_set(connected=True, report_time=tool._pendant_now(), report_session=tool._pendant_session())
+    args = {'seq': SenderPendant.PendantServer.state_number(), 'machine': tool._pendant_machine(),
+            'received': tool._pendant_now(), 'request_id': 'r1'}
+
+    def late_answer():
+        args['seq'] -= 60000
+        return True
+
+    tool._plate_removed_ok = late_answer
+    tool._on_pendant_request('resume', args, tool._pendant_generation, tool._pendant_session())
+    assert b'~' not in fake.written
+    assert tool._pendant_data['results']['r1']['status'] == 'refused'
+
+
 @pytest.mark.parametrize('boundary', ['receipt', 'dispatch', 'write'])
 @pytest.mark.parametrize('change', ['job', 'sequence'])
 def test_pendant_resume_cannot_use_another_jobs_display(boundary, change):
@@ -2783,8 +2827,10 @@ def test_pendant_native_resume_rechecks_async_authority(tmp_path, boundary, revo
 
         def delayed_check(*check_args):
             result = check(*check_args)
-            if boundary == 'profile check' and revoke:
-                args['seq'] -= 60000
+            if boundary == 'profile check':
+                args['seq'] -= 60000        # a long check alone does not end the accepted Resume
+                if revoke:
+                    tool.app.options['tools_grbl_pendant_monitor_only'] = True
             return result
 
         tool._read_tool_reports = delayed_read

@@ -5,7 +5,7 @@ import random
 
 import pytest
 
-from appCommon.machine_profile.motion import interpret
+from appCommon.machine_profile.motion import interpret, interpretations_for_check
 from appCommon.machine_profile.records import Setup
 from appCommon.machine_profile.profile import (
     MachineProfile, active_profile, content_hash, delete_profile, from_dict, list_profiles, load_profile, save_profile, to_dict)
@@ -194,7 +194,7 @@ def test_generated_programs_have_no_unverified_record(kind, dialect):
 
 # ---------------------------------------------------------------- check and output (tasks 1.3, 1.4)
 
-from appCommon.machine_profile.check import check_motion
+from appCommon.machine_profile.check import check_motion, swept_bounds
 from appCommon.machine_profile.output import has_reject, prepare_output, setup_from_profile
 from appCommon.machine_profile.records import CheckStatus, Purpose, ViolationKind
 
@@ -203,6 +203,19 @@ def _bed_profile(**kw):
     base = dict(name='Bed', bed_x=100.0, bed_y=50.0, origin_corner='bl', z_travel=40.0)
     base.update(kw)
     return MachineProfile(**base)
+
+
+def test_grbl_rounding_does_not_put_a_move_to_the_exact_bed_edge_outside():
+    # X -50.177 + 150.177 and the like give up to 3e-5 mm too much in the single precision of GRBL
+    profile = _bed_profile()
+    for offset in range(1001, 90000, 997):
+        offset /= 1000.0
+        setup = _known_setup(source='controller', dialect='GRBL_11', grbl_digits=8,
+                             wcs_offsets={'G54': (offset, offset, -offset / 3)})
+        edge = 'G0 X%.3f Y%.3f\n' % (100 - offset, 50 - offset)
+        assert not check_motion(next(interpretations_for_check(edge, setup)), profile).violations, offset
+        outside = 'G0 X%.3f Y%.3f\n' % (100.001 - offset, 50 - offset)
+        assert check_motion(next(interpretations_for_check(outside, setup)), profile).violations, offset
 
 
 def _kinds(text, profile, **setup_kw):
@@ -483,9 +496,8 @@ def test_native_arc_center_rounding_bound_still_protects_the_bed():
     text = 'G0 X100 Y100\nG3 I0 J0.1 F100'
     # Rounded center Y=100.0999984741, but the controller radius is 0.0999999940,
     # not the nominal start-to-center distance 0.0999984741.
-    _, result = prepare_output(text, Purpose.STREAM, setup,
-                               _bed_profile(bed_x=300, bed_y=100.199996))
-    assert any(v.kind is ViolationKind.OUT_OF_BED for v in result.violations)
+    arc = next(interpretations_for_check(text, setup))[-1]
+    assert swept_bounds(arc)[3] >= 100.0999984741 + 0.0999999940
 
 
 def test_arc_extreme_outside_bed_is_out_of_bed():

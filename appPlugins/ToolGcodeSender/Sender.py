@@ -7,6 +7,7 @@
 
 import collections
 import dataclasses
+import functools
 import logging
 import ipaddress
 import math
@@ -7159,7 +7160,8 @@ class ToolGCodeSender(CNCjob, AppTool):
         state = self._tool_recheck_state()
         self._tool_recheck_op = op
         context = SimpleNamespace(op=op, version=state['version'], generation=self.grbl._grbl_safety_generation,
-                                  tool_reports=None, pendant_guard=pendant_guard)
+                                  tool_reports=None, pendant_guard=(None if pendant_guard is None else
+                                                                     functools.partial(pendant_guard, aged=False)))
 
         def read_task():
             try:
@@ -9006,7 +9008,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                                   numbers=pause.numbers, check_mode=False, poll_ms=pause.poll_ms, req=None,
                                   start_line=pause.index + 1, profile=profile, resume=pause)
         op.job_inputs = pause.inputs
-        op.pendant_resume_guard = pendant_guard
+        op.pendant_resume_guard = None if pendant_guard is None else functools.partial(pendant_guard, aged=False)
         spindle_dwell = pause.inputs.spindle_dwell
         limits = self._line_limits()
 
@@ -10376,14 +10378,19 @@ class ToolGCodeSender(CNCjob, AppTool):
             if received is None:
                 received = self._pendant_now()
 
-            def pendant_guard():
+            def pendant_guard(aged=True):
+                # aged=False: the Resume was accepted in time and the Sender prepares it. Only its own work takes
+                # time now (a long job has a long check), and it reads the live state again before the first line.
                 if (self._pendant is None or generation != self._pendant_generation
                         or session != self._pendant_session()
-                        or self._pendant_now() - received > self.PENDANT_MAX_AGE_S
+                        or (aged and self._pendant_now() - received > self.PENDANT_MAX_AGE_S)
                         or self.app.options.get('tools_grbl_pendant_monitor_only', False)
                         or (action in SenderPendant.MOTION_ACTIONS and
                             not self.app.options.get('tools_grbl_pendant_motion', False))):
                     return _("Pendant motion is no longer authorized.")
+                if not aged:
+                    return (None if args.get('machine') == self._pendant_machine()
+                            else _("Machine session changed."))
                 try:
                     SenderPendant.PendantServer.check_authority(args, self._pendant_snapshot())
                 except PermissionError as err:
@@ -10397,7 +10404,14 @@ class ToolGCodeSender(CNCjob, AppTool):
         if action == 'hold':
             self._on_hold_button()
         elif action == 'resume':
-            self._on_resume_button(pendant_guard=pendant_guard)
+            if self._on_resume_button(pendant_guard=pendant_guard) is False:
+                # for example a question at the computer that was open for longer than the age limit
+                reason = pendant_guard()
+                if reason is not None:
+                    self.app.inform.emit('[WARNING_NOTCL] %s: %s %s' % (
+                        _("Web pendant"), reason, _("Press Resume again.")))
+                self._pendant_refused(action, reason or _("The Resume was refused."), request_id)
+                return
         elif action == 'stop':
             self.on_stream_stop()
         elif action == 'estop':

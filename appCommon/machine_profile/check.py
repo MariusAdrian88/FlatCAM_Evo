@@ -20,6 +20,9 @@ from appCommon.machine_profile.records import CheckResult, MotionRecord, Violati
 from shapely.geometry import LineString, Point, Polygon
 
 EPS = 1e-6
+# mm: the single-precision sums of GRBL can put a move to the exact bed edge this little outside. It is less than
+# the 3 decimals of a position report.
+EDGE_EPS = 5e-4
 # the margin that AppExclusionAreas.grown_shape adds to the half tool diameter (mm)
 EXCLUSION_MARGIN = 0.1
 UNKNOWN_TOOL_REACH = 5.0
@@ -103,11 +106,11 @@ def check_motion(records: List[MotionRecord], profile: MachineProfile) -> CheckR
     bx0, bx1, by0, by1 = bed_rectangle(profile)
 
     def check_extent(r, xmin, xmax, ymin, ymax, zmin, zmax, what):
-        if xmin < bx0 - EPS or xmax > bx1 + EPS or ymin < by0 - EPS or ymax > by1 + EPS:
+        if xmin < bx0 - EDGE_EPS or xmax > bx1 + EDGE_EPS or ymin < by0 - EDGE_EPS or ymax > by1 + EDGE_EPS:
             add(ViolationKind.OUT_OF_BED, r.line,
                 '%s leaves the bed: X %.3f..%.3f, Y %.3f..%.3f (bed X %.3f..%.3f, Y %.3f..%.3f)' %
                 (what, xmin, xmax, ymin, ymax, bx0, bx1, by0, by1))
-        if profile.z_travel and (zmin < -profile.z_travel - EPS or zmax > EPS):
+        if profile.z_travel and (zmin < -profile.z_travel - EDGE_EPS or zmax > EDGE_EPS):
             add(ViolationKind.Z_TRAVEL, r.line,
                 'Z %.3f..%.3f is outside the travel 0..-%.3f' % (zmin, zmax, profile.z_travel))
 
@@ -197,11 +200,11 @@ def check_motion(records: List[MotionRecord], profile: MachineProfile) -> CheckR
             elif end_known:
                 check_extent(r, ex, ex, ey, ey, ez, ez, 'end point')
             else:
-                if ((ex is not None and (ex < bx0 - EPS or ex > bx1 + EPS)) or
-                        (ey is not None and (ey < by0 - EPS or ey > by1 + EPS))):
+                if ((ex is not None and (ex < bx0 - EDGE_EPS or ex > bx1 + EDGE_EPS)) or
+                        (ey is not None and (ey < by0 - EDGE_EPS or ey > by1 + EDGE_EPS))):
                     add(ViolationKind.OUT_OF_BED, r.line, 'end point leaves the bed: X %s, Y %s (bed X %.3f..%.3f, '
                         'Y %.3f..%.3f)' % (_axis_text(ex), _axis_text(ey), bx0, bx1, by0, by1))
-                if profile.z_travel and ez is not None and (ez < -profile.z_travel - EPS or ez > EPS):
+                if profile.z_travel and ez is not None and (ez < -profile.z_travel - EDGE_EPS or ez > EDGE_EPS):
                     add(ViolationKind.Z_TRAVEL, r.line,
                         'Z %.3f is outside the travel 0..-%.3f' % (ez, profile.z_travel))
             if ex is not None and ey is not None:
