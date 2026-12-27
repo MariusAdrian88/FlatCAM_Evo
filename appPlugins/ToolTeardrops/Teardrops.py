@@ -9,6 +9,7 @@ from shapely import LineString
 
 from appTool import AppTool
 from appWorkerStack import StopRequest
+from appHandlers.appHistory import states_equal
 from appPlugins.Common.editor_state import editor_is_open
 from camlib import deepcopy_keep_geometry
 from appGUI.GUIElements import VerticalScrollArea
@@ -135,7 +136,7 @@ class ToolTeardrops(AppTool):
         if editor_is_open(self.app):
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("Save the work in Editor and try again ..."))
             return
-        if obj.tools != snapshot[0] or obj.solid_geometry != snapshot[1]:
+        if not states_equal((obj.tools, obj.solid_geometry), snapshot):
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("The source changed. Apply Teardrops again."))
             return
         result, error = outcome

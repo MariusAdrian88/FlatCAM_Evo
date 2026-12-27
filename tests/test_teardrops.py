@@ -12,6 +12,7 @@ from shapely.ops import unary_union
 
 from appPlugins.ToolTeardrops import TeardropsGen
 from appPlugins.ToolTeardrops.TeardropsDetection import Feature, buried_track_keys, features
+from camlib import ApertureMacro, deepcopy_keep_geometry
 
 
 def settings(**overrides):
@@ -425,10 +426,17 @@ def test_repeated_apply_does_not_accumulate_copper(monkeypatch, subtests):
     plugin = importlib.import_module('appPlugins.ToolTeardrops.Teardrops')
     applied = []
     monkeypatch.setattr(plugin, 'apply_result', lambda *args: applied.append(args))
-    obj = SimpleNamespace(obj_options={'name': 'top'}, tools={}, solid_geometry=[])
-    for source, older, pressed, expected in (('grb_editor', False, False, 0), ('measurement', False, False, 1),
-                                             ('app', True, False, 1), ('app', False, True, 0)):
-        with subtests.test('the result of a job that ends late', source=source, older=older, pressed=pressed):
+    macro = ApertureMacro('Pad')
+    macro.raw = '1,1,1,0,0*'
+    obj = SimpleNamespace(obj_options={'name': 'top'}, tools={12: {'type': 'AM', 'macro': macro}}, solid_geometry=[])
+    snapshot = deepcopy_keep_geometry((obj.tools, obj.solid_geometry))
+    for source, older, pressed, edited, expected in (
+            ('grb_editor', False, False, False, 0), ('measurement', False, False, False, 1),
+            ('app', True, False, False, 1), ('app', False, True, False, 0),
+            ('app', False, False, False, 1), ('app', False, False, True, 0)):
+        with subtests.test('the result of a job that ends late', source=source, older=older, pressed=pressed,
+                           edited=edited):
+            macro.raw = '1,1,2,0,0*' if edited else '1,1,1,0,0*'
             app = SimpleNamespace(abort_flag=older, call_source=source, inform=Mock(),
                                   distance_tool=SimpleNamespace(original_call_source='app'),
                                   collection=SimpleNamespace(get_by_name=lambda name: obj))
@@ -436,7 +444,7 @@ def test_repeated_apply_does_not_accumulate_copper(monkeypatch, subtests):
                                    show_markers=None, _marker_points=None,
                                    _stop=SimpleNamespace(pressed=pressed, close=Mock()))
             applied.clear()
-            plugin.ToolTeardrops._on_completed(tool, 1, obj, ({}, []), (Mock(corrections=[], conflicts=[]), None))
+            plugin.ToolTeardrops._on_completed(tool, 1, obj, snapshot, (Mock(corrections=[], conflicts=[]), None))
             assert len(applied) == expected
 
     first, _ = generate(

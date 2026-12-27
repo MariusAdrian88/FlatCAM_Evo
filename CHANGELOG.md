@@ -8,6 +8,9 @@ CHANGELOG for FlatCAM Evo
 
 27.12.2026
 
+Teardrops:
+- fixed: Apply no longer reports "The source changed" for an unchanged Gerber containing aperture macros (#113)
+
 GCode Sender, machine profiles and levelling (safety audit 7):
 - fixed: the Sender checks GRBL startup blocks on connection and before Home or Check. The console and macros refuse startup writes that could move the machine or turn on outputs
 - fixed: shutdown confirms Idle before switching off the spindle and coolant without a reset. Active or uncertain work still gets an immediate stop and reset, which can run stored startup commands
