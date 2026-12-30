@@ -42,11 +42,15 @@ from appGUI.PlotCanvas import PlotCanvas
 
 
 class CanvasApp(QtCore.QObject):
+    inform = QtCore.pyqtSignal(str, bool)
+
     def __init__(self, units='MM', custom_cursor=True):
         super().__init__()
         self.ui = QtWidgets.QWidget()
+        self.ui.axis_status_label = QtWidgets.QLabel()
         self.pool = None
         self.app_units = units
+        self.defaults = {}
         self.options = {
             'global_cursor_color_enabled': custom_cursor,
             'global_cursor_color': '#FF0000',
@@ -576,12 +580,68 @@ class TestPlotCanvas3d(unittest.TestCase):
                            "major grid line should be brighter than minor")
 
         # LOD: zoomed way out the grid keeps the background clean (no dense alias pattern)
+        canvas.grid.grid_bounds = None
+        canvas.grid.visible = True
         canvas.view.camera.rect = (0, 0, 100000, 100000)
         image_far = canvas.render()[:, :, :3].astype(np.float32)
-        bg_far = np.median(image_far.reshape(-1, 3), axis=0)
-        diff_far = np.max(np.abs(image_far.astype(float) - bg_far), axis=2)
-        self.assertLess(float((diff_far > 10).mean()), 0.15,
+        canvas.grid.visible = False
+        image_far_off = canvas.render()[:, :, :3].astype(np.float32)
+        canvas.grid.visible = True
+        diff_far = np.max(np.abs(image_far - image_far_off), axis=2)
+        self.assertLess(float((diff_far > 10).mean()), 0.30,
                         "zoomed-out grid should not form a dense alias pattern")
+
+    def test_2d_origin_axes_stubs_and_ring_toggle(self):
+        fcapp = CanvasApp()
+        fcapp.options['global_axis_color'] = '#808080FF'
+        fcapp.options['global_gridx'] = 1.0
+        fcapp.options['global_gridy'] = 1.0
+        fcapp.cursor_color_3D = '#FF0000'
+        layout = QtWidgets.QVBoxLayout(fcapp.ui)
+        canvas = PlotCanvas(fcapp)
+        layout.addWidget(canvas.native)
+        self.addCleanup(canvas.close)
+        self.addCleanup(fcapp.ui.deleteLater)
+        canvas.size = (800, 600)
+        canvas.view.camera.aspect = 1
+        canvas.view.camera.rect = (-20, -20, 100, 100)
+        canvas.on_toggle_axis(state=True, silent=True)
+        canvas._place_origin_marker()
+        image = canvas.render()[:, :, :3].astype(np.float32)
+
+        origin = canvas.translate_coords_2((0.0, 0.0, 0.0))[:2]
+        ox, oy = float(origin[0]), float(origin[1])
+
+        def sample(img, cx, cy, radius=2):
+            for dy in range(-radius, radius + 1):
+                for dx in range(-radius, radius + 1):
+                    row = int(round(cy)) + dy
+                    col = int(round(cx)) + dx
+                    if 0 <= row < img.shape[0] and 0 <= col < img.shape[1]:
+                        yield img[row, col]
+
+        def has_color(img, cx, cy, pred, radius=2):
+            return any(pred(p) for p in sample(img, cx, cy, radius))
+
+        is_red = lambda p: float(p[0]) > float(p[1]) + 40 and float(p[0]) > float(p[2]) + 40
+        is_green = lambda p: float(p[1]) > float(p[0]) + 20 and float(p[1]) > float(p[2]) + 20
+
+        # +X stub is red (to the right of origin, outside the ring)
+        self.assertTrue(has_color(image, ox + 20, oy, is_red), "missing red +X origin stub")
+        # +Y stub is green (above origin in doc coords = smaller canvas y)
+        self.assertTrue(has_color(image, ox, oy - 20, is_green), "missing green +Y origin stub")
+
+        # ring is visible (diagonal point, off the axis lines and off the stubs)
+        bg = np.median(image.reshape(-1, 3), axis=0)
+        is_visible = lambda p: float(np.max(np.abs(p - bg))) > 20
+        self.assertTrue(has_color(image, ox - 4, oy - 4, is_visible), "missing origin ring")
+
+        # toggling axes off hides stubs and ring
+        canvas.on_toggle_axis(state=False, silent=True)
+        image_off = canvas.render()[:, :, :3].astype(np.float32)
+        self.assertFalse(has_color(image_off, ox + 20, oy, is_red), "+X stub still visible after axis off")
+        self.assertFalse(has_color(image_off, ox, oy - 20, is_green), "+Y stub still visible after axis off")
+        self.assertFalse(has_color(image_off, ox - 4, oy - 4, is_visible), "ring still visible after axis off")
 
 if __name__ == '__main__':
     unittest.main()

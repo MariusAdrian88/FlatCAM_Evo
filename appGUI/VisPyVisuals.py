@@ -2134,7 +2134,7 @@ class GridLinesVisual(VisPyGridLinesVisual):
         """Set the grid minor spacing to the snap grid (document units). (0, 0) keeps the legacy power-of-10 grid."""
         x = float(x)
         y = float(y)
-        if not (x > 0.0 and y > 0.0):
+        if not (x > 0.0 and y > 0.0 and x < float('inf') and y < float('inf')):
             x, y = 0.0, 0.0
         self._grid_color_fn['snap_step'] = (x, y)
         self.update()

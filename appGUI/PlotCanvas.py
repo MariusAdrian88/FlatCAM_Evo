@@ -28,6 +28,11 @@ if '_' not in builtins.__dict__:
 
 log = logging.getLogger('base')
 
+ORIGIN_STUB_PIXELS = 40
+ORIGIN_RING_RADIUS_PIXELS = 6
+ORIGIN_X_COLOR = '#E53935'
+ORIGIN_Y_COLOR = '#43A047'
+
 
 class PlotCanvas(QtCore.QObject, VisPyCanvas):
     """
@@ -252,6 +257,27 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
         # placed at each draw: a zoom, a pan and a resize move them too. 'first': like _flush_pan_on_draw
         self.events.draw.connect(self._place_axis_markers, position='first')
 
+        # Origin marker: constant-screen-size +X/+Y stubs and a ring at document (0,0)
+        self._origin_state = None
+        self.origin_stubs = Line(
+            pos=np.zeros((4, 2), dtype=np.float32),
+            color=np.array([Color(ORIGIN_X_COLOR).rgba, Color(ORIGIN_X_COLOR).rgba,
+                            Color(ORIGIN_Y_COLOR).rgba, Color(ORIGIN_Y_COLOR).rgba], dtype=np.float32),
+            connect='segments', method='gl', antialias=False, parent=self.central_widget)
+        self.origin_stubs.set_gl_state('translucent', depth_test=False)
+        self.origin_stubs.order = 10
+        self.origin_stubs.visible = False
+
+        theta = np.linspace(0, 2 * np.pi, 48, endpoint=True)
+        self._origin_ring_unit = np.column_stack((np.cos(theta), np.sin(theta))).astype(np.float32)
+        self.origin_ring = Line(pos=np.zeros((len(theta), 2), dtype=np.float32),
+                                color=Color(_database_option(self.fcapp, 'global_axis_color') or '#AA0000FF').rgba,
+                                connect='strip', method='gl', antialias=False, parent=self.central_widget)
+        self.origin_ring.set_gl_state('translucent', depth_test=False)
+        self.origin_ring.order = 10
+        self.origin_ring.visible = False
+        self.events.draw.connect(self._place_origin_marker, position='first')
+
         # Parent container
         # self.container = container
 
@@ -313,6 +339,15 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
             if silent is None:
                 self.fcapp.inform[str, bool].emit(_("Axis disabled."), False)
 
+        self._origin_state = None
+        show_origin = bool(self.axis_enabled)
+        if hasattr(self, 'origin_stubs'):
+            self.origin_stubs.visible = show_origin
+        if hasattr(self, 'origin_ring'):
+            self.origin_ring.visible = show_origin
+        if show_origin:
+            self.update()
+
     def apply_axis_color(self):
         self.fcapp.log.debug('PlotCanvas.apply_axis_color() -> axis color applied')
 
@@ -328,6 +363,8 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
 
             self.h_line._color = axis_color
             self.h_line._changed['color'] = True
+        if hasattr(self, '_origin_state'):
+            self._origin_state = None
 
     def apply_axis_width(self):
         width = _database_option(self.fcapp, 'global_axis_width')
@@ -771,6 +808,35 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
             x, y, left, bottom, x_start, y_end, color = state
             self.axis_markers.set_data(
                 pos=np.array([(x, bottom), (x, y_end), (x_start, y), (left, y)], dtype=np.float32), color=color)
+
+    def _place_origin_marker(self, event=None):
+        if not getattr(self, 'axis_enabled', False):
+            if self._origin_state is not None:
+                self._origin_state = None
+                self.origin_stubs.visible = False
+                self.origin_ring.visible = False
+            return
+        try:
+            pixel = self.translate_coords_2((0.0, 0.0, 0.0))[:2]
+        except Exception:
+            return
+        # center of the pixel: a 1-pixel-wide line stays sharp
+        x, y = math.floor(float(pixel[0])) + 0.5, math.floor(float(pixel[1])) + 0.5
+        ring_color = tuple(self.axis_rgba())
+        state = (x, y, ring_color)
+        if state == self._origin_state:
+            return
+        self._origin_state = state
+        stub_pos = np.array([(x, y), (x + ORIGIN_STUB_PIXELS, y),
+                             (x, y), (x, y - ORIGIN_STUB_PIXELS)], dtype=np.float32)
+        stub_color = np.array([Color(ORIGIN_X_COLOR).rgba, Color(ORIGIN_X_COLOR).rgba,
+                               Color(ORIGIN_Y_COLOR).rgba, Color(ORIGIN_Y_COLOR).rgba], dtype=np.float32)
+        self.origin_stubs.set_data(pos=stub_pos, color=stub_color)
+        ring = (self._origin_ring_unit * ORIGIN_RING_RADIUS_PIXELS +
+                np.array([x, y], dtype=np.float32)).astype(np.float32)
+        self.origin_ring.set_data(pos=ring, color=ring_color)
+        self.origin_stubs.visible = True
+        self.origin_ring.visible = True
 
     @property
     def cursor_color(self):
