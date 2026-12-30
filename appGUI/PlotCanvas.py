@@ -819,9 +819,20 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
         try:
             pixel = self.translate_coords_2((0.0, 0.0, 0.0))[:2]
         except Exception:
+            log.debug("Origin marker: transform failed, hiding marker.")
+            self._origin_state = None
+            self.origin_stubs.visible = False
+            self.origin_ring.visible = False
+            return
+        px_x, px_y = float(pixel[0]), float(pixel[1])
+        if not (math.isfinite(px_x) and math.isfinite(px_y)):
+            log.debug("Origin marker: non-finite origin pixel, hiding marker.")
+            self._origin_state = None
+            self.origin_stubs.visible = False
+            self.origin_ring.visible = False
             return
         # center of the pixel: a 1-pixel-wide line stays sharp
-        x, y = math.floor(float(pixel[0])) + 0.5, math.floor(float(pixel[1])) + 0.5
+        x, y = math.floor(px_x) + 0.5, math.floor(px_y) + 0.5
         ring_color = tuple(self.axis_rgba())
         state = (x, y, ring_color)
         if state == self._origin_state:

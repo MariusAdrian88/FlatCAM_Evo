@@ -51,6 +51,7 @@ class CanvasApp(QtCore.QObject):
         self.pool = None
         self.app_units = units
         self.defaults = {}
+        self.log = __import__('logging').getLogger('test')
         self.options = {
             'global_cursor_color_enabled': custom_cursor,
             'global_cursor_color': '#FF0000',
@@ -591,7 +592,85 @@ class TestPlotCanvas3d(unittest.TestCase):
         self.assertLess(float((diff_far > 10).mean()), 0.30,
                         "zoomed-out grid should not form a dense alias pattern")
 
+    def test_2d_grid_snap_step_rejects_nonfinite_and_nonpositive(self):
+        canvas = self.make_2d_canvas()
+        canvas.view.camera.aspect = 1
+        canvas.view.camera.rect = (0, 0, 50, 50)
+        canvas.grid.visible = True
+        canvas.grid.border_width = 0
+        canvas.grid.grid_bounds = (0, 50, 0, 50)
+
+        def line_group_count():
+            image = canvas.render()[:, :, :3].astype(np.float32)
+            bg = np.median(image.reshape(-1, 3), axis=0)
+            diff = np.max(np.abs(image.astype(float) - bg), axis=2)
+            col_strength = (diff > 10).sum(axis=0)
+            margin = int(image.shape[1] * 0.05)
+            view_cols = np.where(col_strength[margin:-margin] > (image.shape[0] * 0.20))[0] + margin
+            groups = []
+            for v in view_cols:
+                v = int(v)
+                if not groups or v != groups[-1][-1] + 1:
+                    groups.append([v])
+                else:
+                    groups[-1].append(v)
+            return len(groups)
+
+        legacy_groups = line_group_count()
+        canvas.grid.set_snap_step(5.0, 5.0)
+        snap_groups = line_group_count()
+        self.assertGreaterEqual(snap_groups, 9)
+        self.assertLess(legacy_groups, snap_groups)
+
+        for bad_x, bad_y in ((float('inf'), 5.0), (5.0, float('nan')), (-1.0, 5.0)):
+            canvas.grid.set_snap_step(bad_x, bad_y)
+            self.assertEqual(line_group_count(), legacy_groups,
+                             "invalid snap step %r,%r should fall back to legacy grid" % (bad_x, bad_y))
+
+    def test_2d_origin_marker_hides_on_nonfinite_or_failed_transform(self):
+        fcapp = CanvasApp()
+        fcapp.options['global_axis_color'] = '#808080FF'
+        fcapp.options['global_gridx'] = 1.0
+        fcapp.options['global_gridy'] = 1.0
+        fcapp.cursor_color_3D = '#FF0000'
+        layout = QtWidgets.QVBoxLayout(fcapp.ui)
+        canvas = PlotCanvas(fcapp)
+        layout.addWidget(canvas.native)
+        self.addCleanup(canvas.close)
+        self.addCleanup(fcapp.ui.deleteLater)
+        canvas.size = (800, 600)
+        canvas.view.camera.aspect = 1
+        canvas.view.camera.rect = (-20, -20, 100, 100)
+        canvas.on_toggle_axis(state=True, silent=True)
+        canvas._place_origin_marker()
+        self.assertTrue(canvas.origin_stubs.visible)
+        self.assertIsNotNone(canvas._origin_state)
+
+        original = canvas.translate_coords_2
+        canvas.translate_coords_2 = lambda pos: (float('inf'), 0.0, 0.0)
+        canvas._place_origin_marker()  # must not raise
+        self.assertFalse(canvas.origin_stubs.visible)
+        self.assertFalse(canvas.origin_ring.visible)
+        self.assertIsNone(canvas._origin_state)
+
+        # a transform exception also hides a stale marker
+        canvas.translate_coords_2 = original
+        canvas.on_toggle_axis(state=True, silent=True)
+        canvas._place_origin_marker()
+        self.assertTrue(canvas.origin_stubs.visible)
+
+        def boom(pos):
+            raise RuntimeError("boom")
+
+        canvas.translate_coords_2 = boom
+        canvas._place_origin_marker()  # must not raise
+        self.assertFalse(canvas.origin_stubs.visible)
+        self.assertFalse(canvas.origin_ring.visible)
+        self.assertIsNone(canvas._origin_state)
+
     def test_2d_origin_axes_stubs_and_ring_toggle(self):
+        from appGUI.PlotCanvas import ORIGIN_STUB_PIXELS
+
         fcapp = CanvasApp()
         fcapp.options['global_axis_color'] = '#808080FF'
         fcapp.options['global_gridx'] = 1.0
@@ -625,23 +704,77 @@ class TestPlotCanvas3d(unittest.TestCase):
 
         is_red = lambda p: float(p[0]) > float(p[1]) + 40 and float(p[0]) > float(p[2]) + 40
         is_green = lambda p: float(p[1]) > float(p[0]) + 20 and float(p[1]) > float(p[2]) + 20
+        bg = np.median(image.reshape(-1, 3), axis=0)
+        is_visible = lambda p: float(np.max(np.abs(p - bg))) > 20
 
         # +X stub is red (to the right of origin, outside the ring)
         self.assertTrue(has_color(image, ox + 20, oy, is_red), "missing red +X origin stub")
         # +Y stub is green (above origin in doc coords = smaller canvas y)
         self.assertTrue(has_color(image, ox, oy - 20, is_green), "missing green +Y origin stub")
-
         # ring is visible (diagonal point, off the axis lines and off the stubs)
-        bg = np.median(image.reshape(-1, 3), axis=0)
-        is_visible = lambda p: float(np.max(np.abs(p - bg))) > 20
         self.assertTrue(has_color(image, ox - 4, oy - 4, is_visible), "missing origin ring")
 
+        # constant screen length across zoom
+        def red_stub_length(img, origin_x, origin_y):
+            row0 = int(round(origin_y))
+            start_col = int(round(origin_x)) + 1
+            best = 0
+            for row in range(row0 - 1, row0 + 2):
+                length = 0
+                gap = 0
+                for col in range(start_col, min(img.shape[1], start_col + ORIGIN_STUB_PIXELS * 3)):
+                    if 0 <= row < img.shape[0] and is_red(img[row, col]):
+                        length += 1
+                        gap = 0
+                    elif length > 0:
+                        gap += 1
+                        if gap > 2:
+                            break
+                best = max(best, length)
+            return best
+
+        len_a = red_stub_length(image, ox, oy)
+
+        canvas.view.camera.rect = (-5, -5, 20, 20)
+        canvas._place_origin_marker()
+        image_zoom = canvas.render()[:, :, :3].astype(np.float32)
+        origin_z = canvas.translate_coords_2((0.0, 0.0, 0.0))[:2]
+        ozx, ozy = float(origin_z[0]), float(origin_z[1])
+        len_b = red_stub_length(image_zoom, ozx, ozy)
+        for name, length in (('zoomed-out', len_a), ('zoomed-in', len_b)):
+            self.assertGreaterEqual(length, ORIGIN_STUB_PIXELS - 6, name)
+            self.assertLessEqual(length, ORIGIN_STUB_PIXELS + 6, name)
+
         # toggling axes off hides stubs and ring
+        canvas.view.camera.rect = (-20, -20, 100, 100)
+        canvas._place_origin_marker()
+        image = canvas.render()[:, :, :3].astype(np.float32)
+        origin = canvas.translate_coords_2((0.0, 0.0, 0.0))[:2]
+        ox, oy = float(origin[0]), float(origin[1])
         canvas.on_toggle_axis(state=False, silent=True)
         image_off = canvas.render()[:, :, :3].astype(np.float32)
         self.assertFalse(has_color(image_off, ox + 20, oy, is_red), "+X stub still visible after axis off")
         self.assertFalse(has_color(image_off, ox, oy - 20, is_green), "+Y stub still visible after axis off")
         self.assertFalse(has_color(image_off, ox - 4, oy - 4, is_visible), "ring still visible after axis off")
+
+        # toggling back on restores stubs and ring
+        canvas.on_toggle_axis(state=True, silent=True)
+        canvas._place_origin_marker()
+        image_on = canvas.render()[:, :, :3].astype(np.float32)
+        self.assertTrue(has_color(image_on, ox + 20, oy, is_red), "missing red +X stub after re-enable")
+        self.assertTrue(has_color(image_on, ox, oy - 20, is_green), "missing green +Y stub after re-enable")
+        self.assertTrue(has_color(image_on, ox - 4, oy - 4, is_visible), "missing ring after re-enable")
+
+        # changing axis color updates the ring color
+        is_gray = lambda p: abs(float(p[0]) - 128) < 30 and abs(float(p[1]) - 128) < 30 and abs(float(p[2]) - 128) < 30
+        is_blue = lambda p: float(p[2]) > float(p[0]) + 40 and float(p[2]) > float(p[1]) + 40
+        self.assertTrue(has_color(image_on, ox - 4, oy - 4, is_gray), "ring should start in axis (gray) color")
+        canvas.fcapp.options['global_axis_color'] = '#0000FFFF'
+        canvas.apply_axis_color()
+        canvas._place_origin_marker()
+        image_blue = canvas.render()[:, :, :3].astype(np.float32)
+        self.assertTrue(has_color(image_blue, ox - 4, oy - 4, is_blue), "ring did not switch to new axis color")
+        self.assertFalse(has_color(image_blue, ox - 4, oy - 4, is_gray), "ring kept old axis color")
 
 if __name__ == '__main__':
     unittest.main()
