@@ -283,7 +283,7 @@ class AppDefaults:
         "global_workspaceT": "A4",
         "global_workspace_orientation": 'p',
         "global_axis": True,
-        "global_axis_color": '#AA0000FF',
+        "global_axis_color": '#C28A3CFF',
         "global_axis_width": 1,
         "global_hud": False,
         "global_hud_position": 'TL',

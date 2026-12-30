@@ -627,6 +627,136 @@ class TestPlotCanvas3d(unittest.TestCase):
             self.assertEqual(line_group_count(), legacy_groups,
                              "invalid snap step %r,%r should fall back to legacy grid" % (bad_x, bad_y))
 
+    def test_2d_canvas_background_vertical_gradient(self):
+        s = QtCore.QSettings("Open Source", "FlatCAM_EVO")
+        old_theme, old_dark = s.value('theme', None), s.value('dark_canvas', None)
+        s.setValue('theme', 'dark')
+        s.setValue('dark_canvas', True)
+        s.sync()
+        try:
+            fcapp = CanvasApp()
+            fcapp.options['global_axis_color'] = '#808080FF'
+            fcapp.options['global_gridx'] = 5.0
+            fcapp.options['global_gridy'] = 5.0
+            fcapp.cursor_color_3D = '#FF0000'
+            layout = QtWidgets.QVBoxLayout(fcapp.ui)
+            canvas = PlotCanvas(fcapp)
+            layout.addWidget(canvas.native)
+            self.addCleanup(canvas.close)
+            self.addCleanup(fcapp.ui.deleteLater)
+            canvas.size = (800, 600)
+            canvas.view.camera.aspect = 1
+            canvas.view.camera.rect = (0, 0, 50, 50)
+            canvas.grid.visible = False
+            image = canvas.render()[:, :, :3].astype(np.float32)
+
+            def lum(rgb):
+                return float(0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2])
+
+            vx, vy = int(canvas.view.pos[0]), int(canvas.view.pos[1])
+            vw, vh = int(canvas.view.size[0]), int(canvas.view.size[1])
+            col = vx + vw // 2
+            top = lum(image[vy + int(vh * 0.15), col])
+            mid = lum(image[vy + int(vh * 0.50), col])
+            bot = lum(image[vy + int(vh * 0.85), col])
+            self.assertGreater(top, bot + 2.0)
+            self.assertGreater(mid, bot - 1.0)
+            self.assertLess(mid, top + 1.0)
+
+            # stays vertical after pan/zoom (screen space, not document space)
+            canvas.view.camera.rect = (10, 10, 30, 30)
+            image2 = canvas.render()[:, :, :3].astype(np.float32)
+            top2 = lum(image2[vy + int(vh * 0.15), col])
+            bot2 = lum(image2[vy + int(vh * 0.85), col])
+            self.assertGreater(top2, bot2 + 2.0)
+        finally:
+            if old_theme is None:
+                s.remove('theme')
+            else:
+                s.setValue('theme', old_theme)
+            if old_dark is None:
+                s.remove('dark_canvas')
+            else:
+                s.setValue('dark_canvas', old_dark)
+            s.sync()
+
+    def test_2d_grid_contrast_bands_dark_canvas(self):
+        s = QtCore.QSettings("Open Source", "FlatCAM_EVO")
+        old_theme, old_dark = s.value('theme', None), s.value('dark_canvas', None)
+        s.setValue('theme', 'dark')
+        s.setValue('dark_canvas', True)
+        s.sync()
+        try:
+            fcapp = CanvasApp()
+            fcapp.options['global_axis_color'] = '#808080FF'
+            fcapp.options['global_gridx'] = 5.0
+            fcapp.options['global_gridy'] = 5.0
+            fcapp.cursor_color_3D = '#FF0000'
+            layout = QtWidgets.QVBoxLayout(fcapp.ui)
+            canvas = PlotCanvas(fcapp)
+            layout.addWidget(canvas.native)
+            self.addCleanup(canvas.close)
+            self.addCleanup(fcapp.ui.deleteLater)
+            canvas.size = (800, 600)
+            canvas.view.camera.aspect = 1
+            canvas.view.camera.rect = (0, 0, 50, 50)
+            canvas.grid.visible = True
+            canvas.grid.border_width = 0
+            canvas.grid.grid_bounds = (0, 50, 0, 50)
+            canvas.apply_grid_spacing()
+            canvas.grid.set_snap_step(5.0, 5.0)
+            image = canvas.render()[:, :, :3].astype(np.float32)
+
+            def lum(rgb):
+                return float(0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2])
+
+            def sample_max(doc_x, doc_y):
+                p = canvas.translate_coords_2((doc_x, doc_y, 0.0))[:2]
+                row = max(0, min(image.shape[0] - 1, int(round(p[1]))))
+                col = max(0, min(image.shape[1] - 1, int(round(p[0]))))
+                best = image[row, col]
+                for dy in range(-2, 3):
+                    for dx in range(-2, 3):
+                        r = max(0, min(image.shape[0] - 1, row + dy))
+                        c = max(0, min(image.shape[1] - 1, col + dx))
+                        if lum(image[r, c]) > lum(best):
+                            best = image[r, c]
+                return best
+
+            def sample_min(doc_x, doc_y):
+                p = canvas.translate_coords_2((doc_x, doc_y, 0.0))[:2]
+                row = max(0, min(image.shape[0] - 1, int(round(p[1]))))
+                col = max(0, min(image.shape[1] - 1, int(round(p[0]))))
+                best = image[row, col]
+                for dy in range(-2, 3):
+                    for dx in range(-2, 3):
+                        r = max(0, min(image.shape[0] - 1, row + dy))
+                        c = max(0, min(image.shape[1] - 1, col + dx))
+                        if lum(image[r, c]) < lum(best):
+                            best = image[r, c]
+                return best
+
+            major = lum(sample_max(25.0, 22.5))
+            minor = lum(sample_max(20.0, 22.5))
+            bg = lum(sample_min(22.5, 22.5))
+            minor_delta = minor - bg
+            major_delta = major - bg
+            self.assertGreaterEqual(minor_delta, 6.0)
+            self.assertLessEqual(minor_delta, 10.0)
+            self.assertGreaterEqual(major_delta, 12.0)
+            self.assertLessEqual(major_delta, 20.0)
+            self.assertGreater(major, minor)
+        finally:
+            if old_theme is None:
+                s.remove('theme')
+            else:
+                s.setValue('theme', old_theme)
+            if old_dark is None:
+                s.remove('dark_canvas')
+            else:
+                s.setValue('dark_canvas', old_dark)
+            s.sync()
+
     def test_2d_origin_marker_hides_on_nonfinite_or_failed_transform(self):
         fcapp = CanvasApp()
         fcapp.options['global_axis_color'] = '#808080FF'
@@ -713,6 +843,9 @@ class TestPlotCanvas3d(unittest.TestCase):
         self.assertTrue(has_color(image, ox, oy - 20, is_green), "missing green +Y origin stub")
         # ring is visible (diagonal point, off the axis lines and off the stubs)
         self.assertTrue(has_color(image, ox - 4, oy - 4, is_visible), "missing origin ring")
+        # ring diameter about 16 px (radius 8)
+        self.assertTrue(has_color(image, ox - 6, oy - 6, is_visible), "ring missing near radius 8")
+        self.assertTrue(has_color(image, ox + 6, oy - 6, is_visible), "ring missing near radius 8")
 
         # constant screen length across zoom
         def red_stub_length(img, origin_x, origin_y):

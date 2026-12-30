@@ -15,7 +15,7 @@ import vispy.scene as scene
 from vispy.scene.cameras.base_camera import BaseCamera
 # from vispy.scene.widgets import Widget as VisPyWidget
 from vispy.color import Color
-from appGUI.VisPyVisuals import GridLines
+from appGUI.VisPyVisuals import GridLines, CanvasGradient
 from appGUI import shortcuts
 
 import os
@@ -54,7 +54,9 @@ class VisPyCanvas(scene.SceneCanvas):
             dark_canvas = False
 
         if (theme == 'default' or theme == 'light') and not dark_canvas:
-            theme_color = Color('#FFFFFF')
+            self._canvas_bg_top = '#FFFFFF'
+            self._canvas_bg_bottom = '#F1F3F5'
+            theme_color = Color(self._canvas_bg_bottom)
             tick_color = Color('#000000')
             window_color = QPalette().color(QPalette.ColorRole.Window)
             back_color = str(window_color.name())
@@ -62,15 +64,11 @@ class VisPyCanvas(scene.SceneCanvas):
                 # a dark window (Qt could not follow the theme): black ticks and numbers would not be readable
                 tick_color = Color('gray')
         else:
-            if theme not in ['default', 'light']:
-                theme_color = Color('#202124')
-                back_color = Color('#202124')
-            else:
-                theme_color = Color('#000000')
-                back_color = Color('#000000')
+            self._canvas_bg_top = '#40444D'
+            self._canvas_bg_bottom = '#32353B'
+            theme_color = Color(self._canvas_bg_bottom)
+            back_color = Color(self._canvas_bg_bottom)
             tick_color = Color('gray')
-            # back_color = Color('#272822') # darker
-            # back_color = Color('#3c3f41') # lighter
 
         self.central_widget.bgcolor = back_color
         self.central_widget.border_color = back_color
@@ -134,12 +132,17 @@ class VisPyCanvas(scene.SceneCanvas):
             dark_canvas = False
 
         self.view = view
+        self.view_bg = CanvasGradient(parent=self.view.scene,
+                                      top_color=self._canvas_bg_top,
+                                      bottom_color=self._canvas_bg_bottom)
+        self.view_bg.order = -2
+        self.view_bg.set_gl_state(depth_test=False)
+        self.view.events.resize.connect(self._update_canvas_gradient)
+        self._update_canvas_gradient()
         if (theme == 'default' or theme == 'light') and not dark_canvas:
             self.grid = GridLines(parent=self.view.scene, color='dimgray')
         else:
-            self.grid = GridLines(parent=self.view.scene, color='#dededeff')
-            # the major lines were too bright on the dark canvas: dimmer, but still brighter than the minor lines
-            self.grid.set_major_scale(0.5)
+            self.grid = GridLines(parent=self.view.scene, color='#C8CCD4')
 
         self.grid.set_gl_state(depth_test=False)
 
@@ -156,6 +159,20 @@ class VisPyCanvas(scene.SceneCanvas):
 
     def _flush_pan_on_draw(self, event=None):
         self.view.camera.flush_pan()
+
+    def _update_canvas_gradient(self, event=None):
+        if not hasattr(self, 'view_bg'):
+            return
+        view = self.view
+        try:
+            ratio = float(self.native.devicePixelRatioF())
+        except Exception:
+            ratio = 1.0
+        x, y = view.pos
+        w, h = view.size
+        canvas_h = float(self.size[1]) * ratio
+        bottom = canvas_h - (float(y) + float(h)) * ratio
+        self.view_bg.set_view_rect(bottom, float(h) * ratio)
 
     def render(self, *args, **kwargs):
         self.view.camera.flush_pan()

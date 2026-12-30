@@ -2041,13 +2041,12 @@ vec4 grid_color(vec2 pos) {
         }
         float alpha_x = 0.0;
         float alpha_y = 0.0;
-        if (on_major_x) { alpha_x = 0.55; }
-        else if (on_minor_x) { alpha_x = 0.22; }
-        if (on_major_y) { alpha_y = 0.55; }
-        else if (on_minor_y) { alpha_y = 0.22; }
+        if (on_major_x) { alpha_x = 0.12; }
+        else if (on_minor_x) { alpha_x = 0.06; }
+        if (on_major_y) { alpha_y = 0.12; }
+        else if (on_minor_y) { alpha_y = 0.06; }
         alpha = max(alpha_x, alpha_y);
         if (alpha == 0.0) { discard; }
-        if (alpha > 0.26) { alpha = 0.26 + (alpha - 0.26) * $major_scale; }
     } else {
         float log10v = log(10.0);
         float sx = pow(10.0, floor(log(px.x) / log10v) + 1.) * $scale.x;
@@ -2159,6 +2158,40 @@ class GridLinesVisual(VisPyGridLinesVisual):
         if view.transforms.canvas is not None:
             self._grid_color_fn['pixel_scale'] = view.transforms.canvas.pixel_scale
         super(GridLinesVisual, self)._prepare_transforms(view)
+
+
+_GRADIENT_COLOR = """
+vec4 gradient_color(vec2 pos) {
+    float t = 1.0 - clamp((gl_FragCoord.y - $bottom) / max($height, 1.0), 0.0, 1.0);
+    return mix($top_color, $bottom_color, t);
+}
+"""
+
+
+class CanvasGradientVisual(VisPyGridLinesVisual):
+    """Full-viewport vertical gradient background (screen space)."""
+
+    def __init__(self, top_color='#FFFFFF', bottom_color='#F1F3F5', **kwargs):
+        super().__init__(scale=(1, 1), color='w', grid_bounds=None, border_width=0)
+        self.unfreeze()
+        self._gradient_fn = Function(_GRADIENT_COLOR)
+        self._gradient_fn['top_color'] = Color(top_color).rgba
+        self._gradient_fn['bottom_color'] = Color(bottom_color).rgba
+        self._gradient_fn['bottom'] = 0.0
+        self._gradient_fn['height'] = 1.0
+        self.shared_program.frag['get_data'] = self._gradient_fn
+        cfun = Function('vec4 null(vec4 x) { return x; }')
+        self.shared_program.frag['color_transform'] = cfun
+        self.freeze()
+
+    def set_colors(self, top_color, bottom_color):
+        self._gradient_fn['top_color'] = Color(top_color).rgba
+        self._gradient_fn['bottom_color'] = Color(bottom_color).rgba
+        self.update()
+
+    def set_view_rect(self, bottom, height):
+        self._gradient_fn['bottom'] = float(bottom)
+        self._gradient_fn['height'] = float(max(height, 1.0))
 
 
 class TextGroup(object):
@@ -2739,6 +2772,7 @@ def create_fast_node(subclass):
 ShapeCollection = create_fast_node(ShapeCollectionVisual)
 Rectangle = create_fast_node(RectangleVisual)
 GridLines = create_fast_node(GridLinesVisual)
+CanvasGradient = create_fast_node(CanvasGradientVisual)
 TextCollection = create_fast_node(TextCollectionVisual)
 Cursor = create_fast_node(CursorVisual)
 CursorText = create_fast_node(CursorTextVisual)

@@ -28,10 +28,10 @@ if '_' not in builtins.__dict__:
 
 log = logging.getLogger('base')
 
-ORIGIN_STUB_PIXELS = 40
-ORIGIN_RING_RADIUS_PIXELS = 6
-ORIGIN_X_COLOR = '#E53935'
-ORIGIN_Y_COLOR = '#43A047'
+ORIGIN_STUB_PIXELS = 90
+ORIGIN_RING_RADIUS_PIXELS = 8
+ORIGIN_X_COLOR = '#D23B2E'
+ORIGIN_Y_COLOR = '#8DC63F'
 
 
 class PlotCanvas(QtCore.QObject, VisPyCanvas):
@@ -271,8 +271,9 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
         theta = np.linspace(0, 2 * np.pi, 48, endpoint=True)
         self._origin_ring_unit = np.column_stack((np.cos(theta), np.sin(theta))).astype(np.float32)
         self.origin_ring = Line(pos=np.zeros((len(theta), 2), dtype=np.float32),
-                                color=Color(_database_option(self.fcapp, 'global_axis_color') or '#AA0000FF').rgba,
-                                connect='strip', method='gl', antialias=False, parent=self.central_widget)
+                                color=Color(_database_option(self.fcapp, 'global_axis_color') or '#C28A3CFF').rgba,
+                                connect='strip', method='gl', antialias=False, width=2,
+                                parent=self.central_widget)
         self.origin_ring.set_gl_state('translucent', depth_test=False)
         self.origin_ring.order = 10
         self.origin_ring.visible = False
@@ -531,7 +532,7 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
         if (theme == 'default' or theme == 'light') and not dark_canvas:
             color = 'dimgray'
         else:
-            color = '#dededeff'
+            color = '#C8CCD4'
 
         if state:
             self.fcapp.options['global_grid_lines'] = True
