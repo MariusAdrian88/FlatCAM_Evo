@@ -7,7 +7,7 @@
 # ##########################################################
 
 from vispy.visuals import CompoundVisual, LineVisual, MeshVisual, TextVisual, MarkersVisual
-from vispy.visuals.gridlines import GridLinesVisual as VisPyGridLinesVisual, _GRID_COLOR
+from vispy.visuals.gridlines import GridLinesVisual as VisPyGridLinesVisual
 from vispy.visuals.shaders import Function
 from vispy.scene.visuals import VisualNode, generate_docstring, visuals
 from vispy.visuals.visual import Visual
@@ -1981,6 +1981,120 @@ class ShapeCollectionVisual(CompoundVisual):
         self.update_lock.release()
 
 
+_GRID_COLOR_SNAP = """
+uniform vec4 u_gridlines_bounds;
+uniform float u_border_width;
+
+vec4 grid_color(vec2 pos) {
+    vec4 px_pos = $map_to_doc(vec4(pos, 0, 1));
+    px_pos /= px_pos.w;
+    gl_FragDepth = px_pos.z * 0.5 + 0.5;
+
+    vec4 local_pos = $map_doc_to_local(px_pos);
+    vec4 dx = $map_doc_to_local(px_pos + vec4(1.0, 0, 0, 0));
+    vec4 dy = $map_doc_to_local(px_pos + vec4(0, 1.0, 0, 0));
+    local_pos /= local_pos.w;
+    dx = dx / dx.w - local_pos;
+    dy = dy / dy.w - local_pos;
+
+    vec2 px = fwidth(pos) * $pixel_scale;
+
+    float alpha = 0.0;
+    if ($snap_step.x > 0.0 && $snap_step.y > 0.0) {
+        float step_x = $snap_step.x;
+        float target_x = 8.0 * px.x / max($snap_step.x, 1e-30);
+        if (target_x > 1.0) {
+            float exponent = floor(log(target_x) / log(10.0));
+            float power = pow(10.0, exponent);
+            float scaled = target_x / power;
+            float mult = 1.0;
+            if (scaled <= 1.0) { mult = 1.0; }
+            else if (scaled <= 2.0) { mult = 2.0; }
+            else if (scaled <= 5.0) { mult = 5.0; }
+            else { mult = 10.0; }
+            step_x = mult * power * $snap_step.x;
+        }
+
+        float step_y = $snap_step.y;
+        float target_y = 8.0 * px.y / max($snap_step.y, 1e-30);
+        if (target_y > 1.0) {
+            float exponent = floor(log(target_y) / log(10.0));
+            float power = pow(10.0, exponent);
+            float scaled = target_y / power;
+            float mult = 1.0;
+            if (scaled <= 1.0) { mult = 1.0; }
+            else if (scaled <= 2.0) { mult = 2.0; }
+            else if (scaled <= 5.0) { mult = 5.0; }
+            else { mult = 10.0; }
+            step_y = mult * power * $snap_step.y;
+        }
+
+        float major_x = step_x * 5.0;
+        float major_y = step_y * 5.0;
+        bool on_major_x = mod(abs(local_pos.x), major_x) < px.x;
+        bool on_minor_x = mod(abs(local_pos.x), step_x) < px.x;
+        bool on_major_y = mod(abs(local_pos.y), major_y) < px.y;
+        bool on_minor_y = mod(abs(local_pos.y), step_y) < px.y;
+        if ($hide_axes > 0.5) {
+            if (abs(local_pos.x) < 2. * px.x) { on_major_x = false; on_minor_x = false; }
+            if (abs(local_pos.y) < 2. * px.y) { on_major_y = false; on_minor_y = false; }
+        }
+        float alpha_x = 0.0;
+        float alpha_y = 0.0;
+        if (on_major_x) { alpha_x = 0.55; }
+        else if (on_minor_x) { alpha_x = 0.22; }
+        if (on_major_y) { alpha_y = 0.55; }
+        else if (on_minor_y) { alpha_y = 0.22; }
+        alpha = max(alpha_x, alpha_y);
+        if (alpha == 0.0) { discard; }
+        if (alpha > 0.26) { alpha = 0.26 + (alpha - 0.26) * $major_scale; }
+    } else {
+        float log10v = log(10.0);
+        float sx = pow(10.0, floor(log(px.x) / log10v) + 1.) * $scale.x;
+        float sy = pow(10.0, floor(log(px.y) / log10v) + 1.) * $scale.y;
+
+        float max_alpha = 0.6;
+        float x_alpha = 0.0;
+        if (mod(local_pos.x, 1000. * sx) < px.x) {
+            x_alpha = clamp(1. * sx/px.x, 0., max_alpha);
+        } else if (mod(local_pos.x, 100. * sx) < px.x) {
+            x_alpha = clamp(.1 * sx/px.x, 0., max_alpha);
+        } else if (mod(local_pos.x, 10. * sx) < px.x) {
+            x_alpha = clamp(0.01 * sx/px.x, 0., max_alpha);
+        }
+
+        float y_alpha = 0.0;
+        if (mod(local_pos.y, 1000. * sy) < px.y) {
+            y_alpha = clamp(1. * sy/px.y, 0., max_alpha);
+        } else if (mod(local_pos.y, 100. * sy) < px.y) {
+            y_alpha = clamp(.1 * sy/px.y, 0., max_alpha);
+        } else if (mod(local_pos.y, 10. * sy) < px.y) {
+            y_alpha = clamp(0.01 * sy/px.y, 0., max_alpha);
+        }
+        if ($hide_axes > 0.5) {
+            if (abs(local_pos.x) < 2. * px.x) { x_alpha = 0.; }
+            if (abs(local_pos.y) < 2. * px.y) { y_alpha = 0.; }
+        }
+        alpha = (((log(max(x_alpha, y_alpha))/log10v) + 2.) / 3.);
+        if (alpha == 0.) { discard; }
+        if (alpha > 0.26) { alpha = 0.26 + (alpha - 0.26) * $major_scale; }
+    }
+
+    if (any(lessThan(local_pos.xy + u_border_width / 2, u_gridlines_bounds.xz)) ||
+        any(greaterThan(local_pos.xy - u_border_width / 2, u_gridlines_bounds.yw))) {
+        discard;
+    }
+
+    if (any(lessThan(local_pos.xy - u_gridlines_bounds.xz, vec2(u_border_width / 2))) ||
+        any(lessThan(u_gridlines_bounds.yw - local_pos.xy, vec2(u_border_width / 2)))) {
+        alpha = 1;
+    }
+
+    return vec4($color.rgb, $color.a * alpha);
+}
+"""
+
+
 class GridLinesVisual(VisPyGridLinesVisual):
     """Grid with a stable ray-plane intersection at high zoom and oblique angles."""
 
@@ -2008,31 +2122,22 @@ class GridLinesVisual(VisPyGridLinesVisual):
 
     def __init__(self, scale=(1, 1), color='w', **kwargs):
         super(GridLinesVisual, self).__init__(scale=scale, color=color, **kwargs)
-        # Use the actual projected plane footprint, not a constant-depth slice.
-        # With the axis lines on, skip the grid lines at X=0 and Y=0; they show beside the axis at some zooms.
-        self._grid_color_fn = Function(_GRID_COLOR.replace(
-            'vec2 px = vec2(abs(dx.x) + abs(dy.x), abs(dx.y) + abs(dy.y));',
-            'vec2 px = fwidth(pos) * $pixel_scale;'
-        ).replace(
-            '    float alpha = (((log(max(x_alpha, y_alpha))/log(10.)) + 2.) / 3.);',
-            '    if ($hide_axes > 0.5) {\n'
-            '        if (abs(local_pos.x) < 2. * px.x) { x_alpha = 0.; }\n'
-            '        if (abs(local_pos.y) < 2. * px.y) { y_alpha = 0.; }\n'
-            '    }\n'
-            '    float alpha = (((log(max(x_alpha, y_alpha))/log(10.)) + 2.) / 3.);'
-        ).replace(
-            # the levels differ only in alpha: up to about 0.59 for the major lines, 0.26 for the minor ones. The part
-            # above the minor level is scaled, so the major levels get dimmer, keep their order and stay brighter than
-            # the minor lines (the border of bounded grids is set after this and stays opaque).
-            '    if (alpha == 0.) {\n        discard;\n    }\n',
-            '    if (alpha == 0.) {\n        discard;\n    }\n'
-            '    if (alpha > 0.26) { alpha = 0.26 + (alpha - 0.26) * $major_scale; }\n'
-        ))
+        self._grid_color_fn = Function(_GRID_COLOR_SNAP)
         self._grid_color_fn['color'] = Color(color).rgba
         self._grid_color_fn['scale'] = scale
         self._grid_color_fn['hide_axes'] = 0.0
         self._grid_color_fn['major_scale'] = 1.0
+        self._grid_color_fn['snap_step'] = (0.0, 0.0)
         self.shared_program.frag['get_data'] = self._grid_color_fn
+
+    def set_snap_step(self, x, y):
+        """Set the grid minor spacing to the snap grid (document units). (0, 0) keeps the legacy power-of-10 grid."""
+        x = float(x)
+        y = float(y)
+        if not (x > 0.0 and y > 0.0):
+            x, y = 0.0, 0.0
+        self._grid_color_fn['snap_step'] = (x, y)
+        self.update()
 
     def set_major_scale(self, factor):
         """Scale of the alpha above the minor-line level: below 1 the major lines get dimmer, the minor ones stay."""

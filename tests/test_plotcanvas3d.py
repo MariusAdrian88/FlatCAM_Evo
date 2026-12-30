@@ -532,5 +532,57 @@ class TestPlotCanvas3d(unittest.TestCase):
         after = camera._scene_transform.map(pivot)
         np.testing.assert_allclose(after[:2] / after[3], before[:2] / before[3], atol=1e-5)
 
+    def test_2d_grid_snap_step_two_tiers_and_lod(self):
+        fcapp = CanvasApp()
+        fcapp.options['global_axis_color'] = '#808080FF'
+        fcapp.options['global_gridx'] = 5.0
+        fcapp.options['global_gridy'] = 5.0
+        fcapp.cursor_color_3D = '#FF0000'
+        layout = QtWidgets.QVBoxLayout(fcapp.ui)
+        canvas = PlotCanvas(fcapp)
+        layout.addWidget(canvas.native)
+        self.addCleanup(canvas.close)
+        self.addCleanup(fcapp.ui.deleteLater)
+        canvas.size = (800, 600)
+        canvas.view.camera.aspect = 1
+        canvas.view.camera.rect = (0, 0, 50, 50)
+        canvas.grid.visible = True
+        canvas.grid.border_width = 0
+        canvas.grid.grid_bounds = (0, 50, 0, 50)
+        canvas.apply_grid_spacing()
+        image = canvas.render()[:, :, :3].astype(np.float32)
+
+        bg = np.median(image.reshape(-1, 3), axis=0)
+        diff = np.max(np.abs(image.astype(float) - bg), axis=2)
+        col_strength = (diff > 10).sum(axis=0)
+        margin = int(image.shape[1] * 0.05)
+        view_cols = np.where(col_strength[margin:-margin] > (image.shape[0] * 0.20))[0] + margin
+
+        groups = []
+        for v in view_cols:
+            v = int(v)
+            if not groups or v != groups[-1][-1] + 1:
+                groups.append([v])
+            else:
+                groups[-1].append(v)
+
+        # snap step 5 over 0-50 => 11 lines per axis (0,5,...,50), minus edge/bounds clipping
+        self.assertGreaterEqual(len(groups), 9, "minor grid lines missing at snap step")
+
+        # major every 5 minor steps: 25-unit lines brighter than 20/30-unit neighbours
+        interior = groups[1:-1] if len(groups) > 2 else groups
+        strengths = [float(col_strength[int(np.mean(g))]) for g in interior]
+        self.assertGreater(max(strengths), min(strengths) * 1.15,
+                           "major grid line should be brighter than minor")
+
+        # LOD: zoomed way out the grid keeps the background clean (no dense alias pattern)
+        canvas.view.camera.rect = (0, 0, 100000, 100000)
+        image_far = canvas.render()[:, :, :3].astype(np.float32)
+        bg_far = np.median(image_far.reshape(-1, 3), axis=0)
+        diff_far = np.max(np.abs(image_far.astype(float) - bg_far), axis=2)
+        self.assertLess(float((diff_far > 10).mean()), 0.15,
+                        "zoomed-out grid should not form a dense alias pattern")
+
 if __name__ == '__main__':
     unittest.main()
+

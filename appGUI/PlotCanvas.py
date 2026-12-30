@@ -147,6 +147,7 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
         self.grid.order = -1
         # no solid band at the edge when the workspace bounds the grid
         self.grid.border_width = 0
+        self.apply_grid_spacing()
         # self.v_line = InfiniteLine(pos=0, color=(0.70, 0.3, 0.3, 0.8), vertical=True,
         #                            parent=self.view.scene)
 
@@ -500,6 +501,7 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
             self.grid_lines_enabled = False
             # self.grid.parent = self.view.scene
             self.grid._grid_color_fn['color'] = Color(color).rgba
+            self.apply_grid_spacing()
             self.grid.visible = True
             if silent is None:
                 self.fcapp.inform[str, bool].emit(_("Grid enabled."), False)
@@ -512,6 +514,19 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
                 self.fcapp.inform[str, bool].emit(_("Grid disabled."), False)
 
         self.grid.update()
+
+    def apply_grid_spacing(self):
+        """Push the snap-grid spacing (document units) to the grid visual."""
+        gridx = _database_option(self.fcapp, 'global_gridx')
+        gridy = _database_option(self.fcapp, 'global_gridy')
+        try:
+            gridx = float(gridx)
+            gridy = float(gridy)
+        except (TypeError, ValueError):
+            gridx, gridy = 0.0, 0.0
+        if not (math.isfinite(gridx) and math.isfinite(gridy) and gridx > 0.0 and gridy > 0.0):
+            gridx, gridy = 0.0, 0.0
+        self.grid.set_snap_step(gridx, gridy)
 
     def draw_workspace(self, workspace_size):
         """
@@ -538,6 +553,7 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
                                    antialias=True, method='agg', parent=self.view.scene)
         # the grid shows only inside the workspace
         self.grid.grid_bounds = (0, dims[0], 0, dims[1])
+        self.apply_grid_spacing()
 
         self.fcapp.ui.update_workspace_icon(workspace_size)
         self.fcapp.ui.wplace_label.set_value(workspace_size[:3])
@@ -554,6 +570,7 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
 
     def follow_units(self, old_units):
         """The project units changed: a shown workspace rectangle is drawn again in the new units."""
+        self.apply_grid_spacing()
         if _database_option(self.fcapp, 'global_workspace') is True:
             self.draw_workspace(workspace_size=_database_option(self.fcapp, "global_workspaceT"))
 
