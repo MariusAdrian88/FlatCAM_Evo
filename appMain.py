@@ -553,6 +553,7 @@ class App(QtCore.QObject):
         self.decimals = None
         self.resource_location = None
         self._current_theme = None
+        self._icon_resolver = None
         self._window_edge_filter = None
         self._window_reveal_filter = None
         self.preferencesUiManager = None
@@ -1718,6 +1719,22 @@ class App(QtCore.QObject):
             QtCore.QTimer.singleShot(0, lambda: self._drain_open_requests())
 
     # ######################################### INIT FINISHED  #######################################################
+
+    def get_icon(self, name, size=32):
+        """Return a theme-aware QIcon by logical name or legacy filename.
+
+        Prefers a project-owned SVG from assets/icons/ with stylesheet-derived
+        token colors; falls back to legacy raster resources when no SVG exists.
+        """
+        if not hasattr(self, '_icon_resolver') or self._icon_resolver is None:
+            from appCommon.IconTheme import IconThemeResolver
+            self._icon_resolver = IconThemeResolver()
+        theme = getattr(self, '_current_theme', 'light') or 'light'
+        dpr = 1.0
+        screen = self.qapp.primaryScreen() if getattr(self, 'qapp', None) is not None else None
+        if screen is not None:
+            dpr = float(screen.devicePixelRatio())
+        return self._icon_resolver.icon(name, theme=theme, size=int(size), dpr=dpr)
 
     def _apply_color_scheme(self, theme):
         """

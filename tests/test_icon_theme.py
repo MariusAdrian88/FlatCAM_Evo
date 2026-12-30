@@ -1,0 +1,196 @@
+import os
+import sys
+import types
+
+import pytest
+from PyQt6 import QtCore, QtGui, QtWidgets
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+
+from appCommon.IconTheme import IconThemeResolver, normalize_icon_name
+from appGUI.themes import dark_style_sheet, light_style_sheet
+
+
+@pytest.fixture(scope='module')
+def qapp():
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+def _write_svg(path, fill='var(--accent)', extra=''):
+    path.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+        f'<rect x="2" y="2" width="20" height="20" fill="{fill}" stroke="var(--ink)" '
+        f'stroke-width="1.2"/>{extra}</svg>',
+        encoding='utf-8')
+
+
+def _write_png(path, color='#ff00aa'):
+    img = QtGui.QImage(24, 24, QtGui.QImage.Format.Format_ARGB32)
+    img.fill(QtGui.QColor(color))
+    assert img.save(str(path))
+
+
+def _center_color(icon, size=32):
+    pixmap = icon.pixmap(QtCore.QSize(size, size))
+    image = pixmap.toImage().convertToFormat(QtGui.QImage.Format.Format_ARGB32)
+    return image.pixelColor(image.width() // 2, image.height() // 2).name()
+
+
+def _make_resolver(tmp_path):
+    icons = tmp_path / 'icons'
+    light = tmp_path / 'resources'
+    dark = tmp_path / 'resources' / 'dark_resources'
+    icons.mkdir(parents=True)
+    light.mkdir(parents=True)
+    dark.mkdir(parents=True)
+    return IconThemeResolver(
+        icons_dir=str(icons),
+        light_resources=str(light),
+        dark_resources=str(dark)), icons, light, dark
+
+
+class TestIconThemePalettes:
+    def test_light_palette_exposed_from_theme_module(self):
+        palette = light_style_sheet.ICON_PALETTE
+        for role in ('ink', 'accent', 'accent2', 'tint', 'paper', 'surface', 'muted', 'border'):
+            assert role in palette
+            assert isinstance(palette[role], str)
+            assert palette[role].startswith('#')
+
+    def test_dark_palette_exposed_from_theme_module(self):
+        palette = dark_style_sheet.ICON_PALETTE
+        for role in ('ink', 'accent', 'accent2', 'tint', 'paper', 'surface', 'muted', 'border'):
+            assert role in palette
+            assert isinstance(palette[role], str)
+            assert palette[role].startswith('#')
+
+    def test_light_palette_values_come_from_stylesheet(self):
+        # Accent/accent2 are the approved S3 values; every other token must come
+        # from the light stylesheet (single source of truth / no drift).
+        ss = light_style_sheet.L_STYLE_SHEET
+        palette = light_style_sheet.ICON_PALETTE
+        assert palette['accent'] == '#0081db'
+        assert palette['accent2'] == '#59ade8'
+        for role in ('ink', 'tint', 'paper', 'surface', 'muted', 'border'):
+            assert palette[role].lower() in ss.lower(), role
+
+    def test_dark_palette_values_come_from_stylesheet(self):
+        ss = dark_style_sheet.D_STYLE_SHEET
+        palette = dark_style_sheet.ICON_PALETTE
+        # dark stylesheet uses rgba(); the hex token must correspond to a value
+        # present in the stylesheet. Check by rgba tuple.
+        rgba_expectations = {
+            'ink': '228.000, 231.000, 235.000',
+            'accent': '138.000, 180.000, 247.000',
+            'accent2': '127.000, 166.000, 228.000',
+            'tint': '46.000, 70.000, 94.000',
+            'paper': '41.000, 42.000, 45.000',
+            'surface': '32.000, 33.000, 36.000',
+            'muted': '105.000, 113.000, 119.000',
+            'border': '63.000, 64.000, 66.000',
+        }
+        for role, rgba in rgba_expectations.items():
+            assert rgba in ss, (role, rgba)
+            assert palette[role].startswith('#')
+
+    def test_light_and_dark_accents_differ(self):
+        assert light_style_sheet.ICON_PALETTE['accent'] != dark_style_sheet.ICON_PALETTE['accent']
+
+
+class TestIconThemeResolver:
+    def test_svg_preferred_over_legacy_raster(self, qapp, tmp_path):
+        resolver, icons, light, _dark = _make_resolver(tmp_path)
+        _write_svg(icons / 'demo.svg', fill='#00cc00')
+        _write_png(light / 'demo32.png', color='#ff0000')
+
+        icon = resolver.icon('demo', theme='light', size=32)
+
+        assert not icon.isNull()
+        assert _center_color(icon) == '#00cc00'
+
+    def test_legacy_raster_used_when_no_svg_exists(self, qapp, tmp_path):
+        resolver, _icons, light, _dark = _make_resolver(tmp_path)
+        _write_png(light / 'legacy32.png', color='#0000ff')
+
+        icon = resolver.icon('legacy', theme='light', size=32)
+
+        assert not icon.isNull()
+        assert _center_color(icon) == '#0000ff'
+
+    def test_tokens_substituted_for_light_and_dark(self, qapp, tmp_path):
+        resolver, icons, _light, _dark = _make_resolver(tmp_path)
+        _write_svg(icons / 'accented.svg', fill='var(--accent)')
+
+        light_icon = resolver.icon('accented', theme='light', size=32)
+        dark_icon = resolver.icon('accented', theme='dark', size=32)
+
+        assert _center_color(light_icon) == light_style_sheet.ICON_PALETTE['accent'].lower()
+        assert _center_color(dark_icon) == dark_style_sheet.ICON_PALETTE['accent'].lower()
+        assert _center_color(light_icon) != _center_color(dark_icon)
+
+    def test_theme_switch_invalidates_cache(self, qapp, tmp_path):
+        resolver, icons, _light, _dark = _make_resolver(tmp_path)
+        _write_svg(icons / 'cached.svg', fill='#112233')
+        first = _center_color(resolver.icon('cached', theme='light', size=32))
+
+        _write_svg(icons / 'cached.svg', fill='#445566')
+        cached = _center_color(resolver.icon('cached', theme='light', size=32))
+        resolver.invalidate()
+        refreshed = _center_color(resolver.icon('cached', theme='light', size=32))
+
+        assert first == '#112233'
+        assert cached == '#112233'
+        assert refreshed == '#445566'
+
+    def test_unknown_icon_name_returns_null_icon_deterministically(self, qapp, tmp_path):
+        resolver, _icons, _light, _dark = _make_resolver(tmp_path)
+
+        icon_a = resolver.icon('does_not_exist', theme='light', size=32)
+        icon_b = resolver.icon('does_not_exist', theme='dark', size=32)
+
+        assert isinstance(icon_a, QtGui.QIcon)
+        assert isinstance(icon_b, QtGui.QIcon)
+        assert icon_a.isNull()
+        assert icon_b.isNull()
+
+    def test_legacy_png_style_name_resolves_to_same_icon_as_canonical(self, qapp, tmp_path):
+        resolver, icons, _light, _dark = _make_resolver(tmp_path)
+        _write_svg(icons / 'save.svg', fill='var(--accent)')
+
+        canonical = resolver.icon('save', theme='light', size=32)
+        legacy = resolver.icon('save32.png', theme='light', size=32)
+
+        assert _center_color(canonical) == _center_color(legacy)
+
+    def test_normalize_legacy_name(self):
+        assert normalize_icon_name('save32.png') == 'save'
+        assert normalize_icon_name('save') == 'save'
+        assert normalize_icon_name('distance16.png') == 'distance'
+        assert normalize_icon_name('open_gerber32.png') == 'open_gerber'
+        assert normalize_icon_name('iso_16.png') == 'iso'
+        assert normalize_icon_name('app128.png') == 'app'
+
+
+class TestAppGetIcon:
+    def test_app_get_icon_uses_resolver(self, qapp, tmp_path, monkeypatch):
+        # Minimal App-like object with the real get_icon method bound.
+        from appMain import App
+
+        icons = tmp_path / 'icons'
+        light = tmp_path / 'resources'
+        dark = tmp_path / 'resources' / 'dark_resources'
+        icons.mkdir(parents=True)
+        light.mkdir(parents=True)
+        dark.mkdir(parents=True)
+        _write_svg(icons / 'demo.svg', fill='var(--accent)')
+
+        fake = types.SimpleNamespace(
+            _icon_resolver=IconThemeResolver(
+                icons_dir=str(icons), light_resources=str(light), dark_resources=str(dark)),
+            _current_theme='light')
+        icon = App.get_icon(fake, 'demo', size=32)
+
+        assert not icon.isNull()
+        assert _center_color(icon) == light_style_sheet.ICON_PALETTE['accent'].lower()

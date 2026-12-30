@@ -1,3 +1,16 @@
+# Icon theme palette (S1-S3). Single source of truth for icon token colors.
+# Every value is derived from this stylesheet's real rgba() colors (see per-token source).
+ICON_PALETTE = {
+    'ink': '#e4e7eb',      # bright text (stylesheet: rgba(228.000, 231.000, 235.000, 1.000))
+    'accent': '#8ab4f7',   # selection/accent (stylesheet: rgba(138.000, 180.000, 247.000, 1.000))
+    'accent2': '#7fa6e4',  # accent companion (stylesheet: rgba(127.000, 166.000, 228.000, 1.000))
+    'tint': '#2e465e',     # pressed/checked accent bg (stylesheet: rgba(46.000, 70.000, 94.000, 1.000))
+    'paper': '#292a2d',    # menu/toolbar surface (stylesheet: rgba(41.000, 42.000, 45.000, 1.000))
+    'surface': '#202124',  # widget background (stylesheet: rgba(32.000, 33.000, 36.000, 1.000))
+    'muted': '#697177',    # disabled text (stylesheet: rgba(105.000, 113.000, 119.000, 1.000))
+    'border': '#3f4042',   # borders/separators (stylesheet: rgba(63.000, 64.000, 66.000, 1.000))
+}
+
 D_STYLE_SHEET = """
 /* ==========================================================================================
  * PyQtDarkTheme.
