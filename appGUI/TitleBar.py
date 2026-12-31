@@ -286,9 +286,18 @@ class NotebookButton(QtWidgets.QToolButton):
         painter.fillRect(QtCore.QRectF(bar_x, y + 0.4, 5, 13.2), color)
 
 
-def icon_color(location):
+def icon_color(app):
     """The color of the toolbar icon files (the Preferences recolor them), read from the Undo icon."""
-    image = QtGui.QImage('%s/undo64.png' % location).convertToFormat(QtGui.QImage.Format.Format_ARGB32)
+    get_icon = getattr(app, 'get_icon', None)
+    icon = get_icon('undo', 64) if callable(get_icon) else None
+    if not isinstance(icon, QtGui.QIcon):
+        icon = QtGui.QIcon(str(getattr(app, 'resource_location', '')) + '/undo64.png')
+    pixmap = icon.pixmap(64, 64)
+    if pixmap.isNull():
+        image = QtGui.QImage(1, 1, QtGui.QImage.Format.Format_ARGB32)
+        image.fill(QtCore.Qt.GlobalColor.transparent)
+    else:
+        image = pixmap.toImage().convertToFormat(QtGui.QImage.Format.Format_ARGB32)
     color = QtGui.QColor('black')
     best = 0
     for y in range(image.height()):
@@ -573,7 +582,7 @@ class TitleBar(QtWidgets.QWidget):
         if not name:
             button.setIcon(QtGui.QIcon())
             return
-        icon, size = name_icon(name, icon_color(self.window().app.resource_location))
+        icon, size = name_icon(name, icon_color(self.window().app))
         button.setIcon(icon)
         button.setIconSize(size * 0.75)
         button.setFixedWidth(max(32, size.width() + 16))

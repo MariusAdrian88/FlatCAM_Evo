@@ -28,12 +28,18 @@ SELECTED_KEY = 'global_welcome_selected'
 def welcome_entries(app):
     imports = {entry['key']: dict(entry) for title, entries in import_entries(app) for entry in entries}
 
-    def entry(key, title, ext, creates, text, icon):
-        return {'key': key, 'title': title, 'ext': ext, 'creates': creates, 'text': text,
-                'icon': app.resource_location + '/' + icon}
+    def entry(key, title, ext, creates, text, icon=None, icon_name=None, icon_size=16):
+        d = {'key': key, 'title': title, 'ext': ext, 'creates': creates, 'text': text}
+        if icon_name is not None:
+            d['icon_name'] = icon_name
+            d['icon_size'] = icon_size
+        else:
+            d['icon'] = app.resource_location + '/' + icon
+        return d
 
     project = entry('project', _('FlatCAM Evo Project'), '.FlatPrj', _('Project'),
-                    _('Open a saved project or start an empty, untitled project.'), 'project16.png')
+                    _('Open a saved project or start an empty, untitled project.'),
+                    icon_name='project', icon_size=16)
     geometry = [entry('geometry', _('Geometry'), '', _('Geometry object'),
                       _('Start with a blank Geometry object in an untitled project.'), 'geometry16.png')]
     for kind in ('dxf', 'svg'):
@@ -51,7 +57,7 @@ def welcome_entries(app):
               '.smb .sst .ssb .spt .spb .pho .gdo .art .gbd .outline .gdl .gme', _('Gerber object'),
               _('Open PCB artwork, or create a blank Gerber object.'), 'flatcam_icon16.png'),
         entry('excellon', _('Excellon'), '.drl .txt .xln .drd .tap .exc .ncd .xnc', _('Excellon object'),
-              _('Open drilling data, or create a blank Excellon object.'), 'drill16.png'),
+              _('Open drilling data, or create a blank Excellon object.'), icon_name='drill', icon_size=16),
         dict(imports['odb'], title=_('ODB++'), icon=app.resource_location + '/odb64.png'),
         dict(imports['ipc2581'], title=_('IPC-2581')),
         entry('script', _('Script'), '.FlatScript .tcl', _('Script object'),
@@ -203,7 +209,9 @@ class WelcomeDialog(QtWidgets.QDialog):
         super().__init__(None, QtCore.Qt.WindowType.Window | QtCore.Qt.WindowType.FramelessWindowHint)
         self.app = app
         self.setWindowTitle(_('Welcome to FlatCAM Evo'))
-        self.setWindowIcon(getattr(app.ui, 'app_icon', QtGui.QIcon(app.resource_location + '/app256.png')))
+        get_icon = getattr(app, 'get_icon', None)
+        icon = get_icon('app', 256) if callable(get_icon) else None
+        self.setWindowIcon(getattr(app.ui, 'app_icon', icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(app.resource_location + '/app256.png')))
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_QuitOnClose, False)
         self.setObjectName('welcome_dialog')
         self.apply_theme()
@@ -448,19 +456,26 @@ class WelcomeDialog(QtWidgets.QDialog):
             for entry in entries:
                 item = QtWidgets.QTreeWidgetItem(group, [entry['title']])
                 item.setData(0, KEY_ROLE, entry['key'])
-                icon_path = entry['icon']
-                if self.dark:
-                    dark_path = os.path.join(os.path.dirname(icon_path), 'dark_resources', os.path.basename(icon_path))
-                    if os.path.isfile(dark_path):
-                        icon_path = dark_path
-                icon = QtGui.QIcon(icon_path)
-                pixmap = icon.pixmap(QtCore.QSize(18, 18), self.devicePixelRatioF())
-                if not pixmap.isNull():
-                    painter = QtGui.QPainter(pixmap)
-                    painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_SourceIn)
-                    painter.fillRect(pixmap.rect(), QtGui.QColor(self.colors['accent']))
-                    painter.end()
-                    icon = QtGui.QIcon(pixmap)
+                icon_name = entry.get('icon_name')
+                if icon_name:
+                    get_icon = getattr(self.app, 'get_icon', None)
+                    icon = get_icon(icon_name, entry.get('icon_size', 16)) if callable(get_icon) else None
+                    if not isinstance(icon, QtGui.QIcon):
+                        icon = QtGui.QIcon()
+                else:
+                    icon_path = entry['icon']
+                    if self.dark:
+                        dark_path = os.path.join(os.path.dirname(icon_path), 'dark_resources', os.path.basename(icon_path))
+                        if os.path.isfile(dark_path):
+                            icon_path = dark_path
+                    icon = QtGui.QIcon(icon_path)
+                    pixmap = icon.pixmap(QtCore.QSize(18, 18), self.devicePixelRatioF())
+                    if not pixmap.isNull():
+                        painter = QtGui.QPainter(pixmap)
+                        painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_SourceIn)
+                        painter.fillRect(pixmap.rect(), QtGui.QColor(self.colors['accent']))
+                        painter.end()
+                        icon = QtGui.QIcon(pixmap)
                 item.setIcon(0, icon)
                 item.setToolTip(0, '%s (%s)' % (entry['title'], entry['ext']))
                 item.setSizeHint(0, QtCore.QSize(1, 34))
@@ -926,7 +941,10 @@ class WelcomeDialog(QtWidgets.QDialog):
             self.brand_label.setStyleSheet('font-size: 29px;' if compact else '')
             logo_size = 65 if compact else 86
             self.logo_label.setFixedSize(logo_size, logo_size)
-            self.logo_label.setPixmap(QtGui.QIcon(self.app.resource_location + '/app256.png').pixmap(
+            get_icon = getattr(self.app, 'get_icon', None)
+            icon = get_icon('app', 256) if callable(get_icon) else None
+            icon = icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app256.png')
+            self.logo_label.setPixmap(icon.pixmap(
                 QtCore.QSize(logo_size, logo_size), self.devicePixelRatioF()))
 
     def resizeEvent(self, event):

@@ -501,7 +501,9 @@ def warning_box(ui, msg):
     messagebox = FCMessageBox(parent=ui)
     title = _("Warning")
     messagebox.setWindowTitle(title)  # taskbar still shows it
-    messagebox.setWindowIcon(QtGui.QIcon(ui.app.resource_location + '/app128.png'))
+    get_icon = getattr(ui.app, 'get_icon', None)
+    icon = get_icon('app', 128) if callable(get_icon) else None
+    messagebox.setWindowIcon(icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(ui.app.resource_location + '/app128.png'))
     messagebox.setText('<b>%s</b>' % title)
     messagebox.setInformativeText(msg)
     messagebox.setIcon(QtWidgets.QMessageBox.Icon.Warning)

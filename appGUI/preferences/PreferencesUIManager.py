@@ -1777,7 +1777,9 @@ class PreferencesUIManager(QtCore.QObject):
             title = _("Application will restart")
             txt = _("Are you sure you want to continue?")
             msgbox.setWindowTitle(title)  # taskbar still shows it
-            msgbox.setWindowIcon(QtGui.QIcon(self.ui.app.resource_location + '/app128.png'))
+            _gi = getattr(self.ui.app, 'get_icon', None)
+            _ic = _gi('app', 128) if callable(_gi) else None
+            msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.ui.app.resource_location + '/app128.png'))
             msgbox.setText('<b>%s</b>' % title)
             msgbox.setInformativeText(txt)
             msgbox.setIcon(QtWidgets.QMessageBox.Icon.Question)
@@ -1927,7 +1929,9 @@ class PreferencesUIManager(QtCore.QObject):
         msgbox = FCMessageBox(parent=self.ui)
         title = _("Could not change the portable setting.")
         msgbox.setWindowTitle(title)  # taskbar still shows it
-        msgbox.setWindowIcon(QtGui.QIcon(self.ui.app.resource_location + '/app128.png'))
+        _gi = getattr(self.ui.app, 'get_icon', None)
+        _ic = _gi('app', 128) if callable(_gi) else None
+        msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.ui.app.resource_location + '/app128.png'))
         msgbox.setText('<b>%s</b>' % title)
         msgbox.setInformativeText(detail)
         msgbox.setIcon(QtWidgets.QMessageBox.Icon.Warning)
@@ -2158,7 +2162,9 @@ class PreferencesUIManager(QtCore.QObject):
             txt = _('One or more values are changed.\n'
                     'Do you want to save?')
             msgbox.setWindowTitle(title)
-            msgbox.setWindowIcon(QtGui.QIcon(self.ui.app.resource_location + '/app128.png'))
+            _gi = getattr(self.ui.app, 'get_icon', None)
+            _ic = _gi('app', 128) if callable(_gi) else None
+            msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.ui.app.resource_location + '/app128.png'))
             msgbox.setText('<b>%s</b>' % title)
             msgbox.setInformativeText(txt)
             msgbox.setIconPixmap(QtGui.QPixmap(self.ui.app.resource_location + '/save_as.png'))

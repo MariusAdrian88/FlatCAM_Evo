@@ -1453,7 +1453,7 @@ class App(QtCore.QObject):
         self.trayIcon = None
         if app_option(self, 'global_systray_icon') and not self.headless:
             self.trayIcon = AppSystemTray(app=self,
-                                          icon=QtGui.QIcon(self.resource_location + '/app32.png'),
+                                          icon=self.get_icon('app', 32),
                                           parent=self.parent_w)
 
         # ############################################ SETUP RECENT ITEMS ###########################################
@@ -2175,7 +2175,7 @@ class App(QtCore.QObject):
         msgbox = FCMessageBox(parent=self.ui)
         title = _("Run TCL script")
         msgbox.setWindowTitle(title)  # taskbar still shows it
-        msgbox.setWindowIcon(QtGui.QIcon(self.resource_location + '/app128.png'))
+        msgbox.setWindowIcon(self.get_icon('app', 128))
         msgbox.setText('<b>%s</b>' % _("Run this script?"))
         # rich text with the path escaped: a file name with < > & in it (possible on Linux) is shown as it is
         msgbox.setInformativeText('<p>%s</p><p>%s</p>' % (
@@ -2198,7 +2198,7 @@ class App(QtCore.QObject):
                     'panel': _("Close the GCode sender panel?")}[reason]
         msgbox = QtWidgets.QMessageBox(self.ui)
         msgbox.setWindowTitle(_("Machine connected"))
-        msgbox.setWindowIcon(QtGui.QIcon(self.resource_location + '/app128.png'))
+        msgbox.setWindowIcon(self.get_icon('app', 128))
         msgbox.setText('<b>%s</b>' % _("A machine is connected to the GCode sender."))
         msgbox.setInformativeText(question)
         msgbox.setIcon(QtWidgets.QMessageBox.Icon.Warning)
@@ -2375,7 +2375,7 @@ class App(QtCore.QObject):
         self.rules_tool.install(icon=QtGui.QIcon(self.resource_location + '/rules32.png'), pos=analysis_menu)
 
         self.optimal_tool = ToolOptimal(self)
-        self.optimal_tool.install(icon=QtGui.QIcon(self.resource_location + '/open_excellon32.png'),
+        self.optimal_tool.install(icon=self.get_icon('open_excellon', 32),
                                   pos=analysis_menu)
 
         self.move_tool = ToolMove(self)
@@ -2403,7 +2403,7 @@ class App(QtCore.QObject):
 
         # Isolation, Follow, Drilling and Milling go before Cutout, in the order of the work
         self.isolation_tool = ToolIsolation(self)
-        self.isolation_tool.install(icon=QtGui.QIcon(self.resource_location + '/iso_16.png'), pos=machining_menu,
+        self.isolation_tool.install(icon=self.get_icon('iso', 16), pos=machining_menu,
                                     before=self.cutout_tool.menuAction)
 
         self.follow_tool = ToolFollow(self)
@@ -2411,10 +2411,10 @@ class App(QtCore.QObject):
                                  before=self.cutout_tool.menuAction)
 
         self.drilling_tool = ToolDrilling(self)
-        self.drilling_tool.install(icon=QtGui.QIcon(self.resource_location + '/drill32.png'),
+        self.drilling_tool.install(icon=self.get_icon('drill', 32),
                                    pos=machining_menu, before=self.cutout_tool.menuAction)
         self.milling_tool = ToolMilling(self)
-        self.milling_tool.install(icon=QtGui.QIcon(self.resource_location + '/milling_tool32.png'),
+        self.milling_tool.install(icon=self.get_icon('milling_tool', 32),
                                   pos=machining_menu, before=self.cutout_tool.menuAction)
 
         self.levelling_tool = ToolLevelling(self)
@@ -2491,7 +2491,7 @@ class App(QtCore.QObject):
             self.image_tool = None
 
         self.pcb_wizard_tool = PcbWizard(self)
-        self.pcb_wizard_tool.install(icon=QtGui.QIcon(self.resource_location + '/drill32.png'),
+        self.pcb_wizard_tool.install(icon=self.get_icon('drill', 32),
                                      pos=self.ui.menufileimport)
 
         # create a list of plugins references
@@ -3003,7 +3003,7 @@ class App(QtCore.QObject):
             title = _("Exit Editor")
             txt = _("Do you want to save the changes?")
             msgbox.setWindowTitle(title)  # taskbar still shows it
-            msgbox.setWindowIcon(QtGui.QIcon(self.resource_location + '/app128.png'))
+            msgbox.setWindowIcon(self.get_icon('app', 128))
             msgbox.setText('<b>%s</b>' % title)
             msgbox.setInformativeText(txt)
             msgbox.setIconPixmap(QtGui.QPixmap(self.resource_location + '/save_as.png'))
@@ -4670,6 +4670,14 @@ class App(QtCore.QObject):
         """
         from appGUI.WelcomeDialog import unique_recent
 
+        def _icon_or_path(name, size, fallback):
+            get_icon = getattr(self, 'get_icon', None)
+            if callable(get_icon):
+                icon = get_icon(name, size)
+                if isinstance(icon, QtGui.QIcon):
+                    return icon
+            return self.resource_location + fallback
+
         icons = {
             "gerber": self.resource_location + "/flatcam_icon16.png",
             "pcbdoc": self.resource_location + "/flatcam_icon16.png",
@@ -4688,12 +4696,12 @@ class App(QtCore.QObject):
             "ipc2581": self.resource_location + "/flatcam_icon16.png",
             "easyeda_pro": self.resource_location + "/flatcam_icon16.png",
             "librepcb": self.resource_location + "/flatcam_icon16.png",
-            "excellon": self.resource_location + "/drill16.png",
+            "excellon": _icon_or_path('drill', 16, "/drill16.png"),
             'geometry': self.resource_location + "/geometry16.png",
             "cncjob": self.resource_location + "/cnc16.png",
             "script": self.resource_location + "/script_new24.png",
             "document": self.resource_location + "/notes16_1.png",
-            "project": self.resource_location + "/project16.png",
+            "project": _icon_or_path('project', 16, "/project16.png"),
             "svg": self.resource_location + "/geometry16.png",
             "dxf": self.resource_location + "/dxf16.png",
             "pdf": self.resource_location + "/pdf32.png",
@@ -4836,7 +4844,8 @@ class App(QtCore.QObject):
 
             if recent['kind'] == 'project':
                 try:
-                    action = QtGui.QAction(QtGui.QIcon(icons[recent["kind"]]), filename, self)
+                    _recent_icon = icons[recent["kind"]]
+                    action = QtGui.QAction(_recent_icon if isinstance(_recent_icon, QtGui.QIcon) else QtGui.QIcon(_recent_icon), filename, self)
                     action.setToolTip(recent['filename'])
 
                     # Attach callback
@@ -4862,7 +4871,8 @@ class App(QtCore.QObject):
 
             if recent['kind'] != 'project':
                 try:
-                    action = QtGui.QAction(QtGui.QIcon(icons[recent["kind"]]), filename, self)
+                    _recent_icon = icons[recent["kind"]]
+                    action = QtGui.QAction(_recent_icon if isinstance(_recent_icon, QtGui.QIcon) else QtGui.QIcon(_recent_icon), filename, self)
                     action.setToolTip(recent['filename'])
 
                     # Attach callback

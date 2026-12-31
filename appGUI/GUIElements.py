@@ -6148,12 +6148,16 @@ class AppSystemTray(QtWidgets.QSystemTrayIcon):
         self.menu_open.addSeparator()
 
         # Open Gerber ...
-        menu_opengerber = QtGui.QAction(QtGui.QIcon(self.app.resource_location + '/open_gerber32.png'),
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('open_gerber', 32) if callable(get_icon) else None
+        menu_opengerber = QtGui.QAction(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/open_gerber32.png'),
                                         '%s ...\t%s' % (_('Open Gerber'), _('Ctrl+G')), self)
         self.menu_open.addAction(menu_opengerber)
 
         # Open Excellon ...
-        menu_openexcellon = QtGui.QAction(QtGui.QIcon(self.app.resource_location + '/open_excellon32.png'),
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('open_excellon', 32) if callable(get_icon) else None
+        menu_openexcellon = QtGui.QAction(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/open_excellon32.png'),
                                           '%s ...\t%s' % (_('Open Excellon'), _('Ctrl+E')), self)
         self.menu_open.addAction(menu_openexcellon)
 

@@ -362,7 +362,9 @@ class PreferencesWindow(QtWidgets.QWidget):
 
         self.setObjectName('preferences_window')
         self.setWindowTitle(_("Preferences"))
-        self.setWindowIcon(QtGui.QIcon(app.resource_location + '/settings18.png'))
+        get_icon = getattr(app, 'get_icon', None)
+        icon = get_icon('settings', 18) if callable(get_icon) else None
+        self.setWindowIcon(icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(app.resource_location + '/settings18.png'))
         self.setMinimumSize(640, 420)
 
         layout = QtWidgets.QVBoxLayout(self)
@@ -588,7 +590,9 @@ class PreferencesWindow(QtWidgets.QWidget):
         msgbox = FCMessageBox(parent=self)
         title = _("Restore Defaults")
         msgbox.setWindowTitle(title)
-        msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        icon = get_icon('app', 128) if callable(get_icon) else None
+        msgbox.setWindowIcon(icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app128.png'))
         msgbox.setText('<b>%s</b>' % title)
         msgbox.setInformativeText(_("Are you sure you want to continue?"))
         msgbox.setIcon(QtWidgets.QMessageBox.Icon.Question)
@@ -879,7 +883,9 @@ class PreferencesWindow(QtWidgets.QWidget):
         while len(content.buttons) < len(rows):
             button = QtWidgets.QToolButton(content)
             button.setAutoRaise(True)
-            button.setIcon(QtGui.QIcon(self.app.resource_location + '/undo64.png'))
+            get_icon = getattr(self.app, 'get_icon', None)
+            icon = get_icon('undo', 64) if callable(get_icon) else None
+            button.setIcon(icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/undo64.png'))
             button.setIconSize(QtCore.QSize(14, 14))
             button.setToolTip(_("Reset"))
             button.clicked.connect(lambda _checked=False, b=button: self.reset_key(b.property('option_key')))

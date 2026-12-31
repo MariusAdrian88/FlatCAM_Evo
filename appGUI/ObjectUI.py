@@ -29,8 +29,16 @@ class ObjectUI(QtWidgets.QWidget):
     put UI elements in ObjectUI.custom_box (QtWidgets.QLayout).
     """
 
+    def _get_icon(self, name, size=32):
+        getter = getattr(self.app, 'get_icon', None)
+        if callable(getter):
+            icon = getter(name, size)
+            if isinstance(icon, QtGui.QIcon):
+                return icon
+        return QtGui.QIcon()
+
     def __init__(self, app, icon_file='assets/resources/app32.png', title=_('App Object'),
-                 parent=None, common=True):
+                 parent=None, common=True, icon_name=None, icon_size=32):
         QtWidgets.QWidget.__init__(self, parent=parent)
 
         self.app = app
@@ -55,10 +63,15 @@ class ObjectUI(QtWidgets.QWidget):
         layout.addLayout(self.title_box)
 
         # ## Page Title icon
-        # the subclasses pass a path that already holds the theme folder; replace only a plain path
-        if 'dark_resources' not in icon_file:
-            icon_file = icon_file.replace('assets/resources', self.resource_loc)
-        pixmap = QtGui.QPixmap(icon_file)
+        if icon_name is None and icon_file == 'assets/resources/app32.png':
+            icon_name, icon_size = 'app', 32
+        if icon_name is not None:
+            pixmap = self._get_icon(icon_name, icon_size).pixmap(icon_size, icon_size)
+        else:
+            # the subclasses pass a path that already holds the theme folder; replace only a plain path
+            if 'dark_resources' not in icon_file:
+                icon_file = icon_file.replace('assets/resources', self.resource_loc)
+            pixmap = QtGui.QPixmap(icon_file)
         self.icon = FCLabel()
         self.icon.setPixmap(pixmap)
         self.title_box.addWidget(self.icon, stretch=0)
@@ -380,7 +393,7 @@ class GerberObjectUI(ObjectUI):
 
         # Isolation Tool - will create isolation paths around the copper features
         self.iso_button = FCButton(_('Isolation Routing'), bold=True)
-        # self.iso_button.setIcon(QtGui.QIcon(self.app.resource_location + '/iso_16.png'))
+        # self.iso_button.setIcon(self._get_icon('iso', 16))
         self.iso_button.setToolTip(
             _("Create a Geometry object with\n"
               "toolpaths to cut around polygons.")
@@ -449,7 +462,7 @@ class GerberObjectUI(ObjectUI):
 
         # UTILITIES BUTTON
         self.util_button = FCButton('%s' % _("Utilities").upper(), checkable=True, bold=True)
-        self.util_button.setIcon(QtGui.QIcon(self.app.resource_location + '/settings18.png'))
+        self.util_button.setIcon(self._get_icon('settings', 18))
         self.util_button.setToolTip(_("Show the Utilities."))
         self.custom_box.addWidget(self.util_button)
 
@@ -582,7 +595,7 @@ class ExcellonObjectUI(ObjectUI):
             self.resource_loc = 'assets/resources/dark_resources'
 
         ObjectUI.__init__(self, title=_('Excellon Object'),
-                          icon_file=self.resource_loc + '/drill32.png',
+                          icon_name='drill', icon_size=32,
                           parent=parent,
                           app=self.app)
 
@@ -775,7 +788,7 @@ class ExcellonObjectUI(ObjectUI):
 
         # Milling Tool - will create GCode for slot holes
         self.milling_button = FCButton(_('Milling'))
-        self.milling_button.setIcon(QtGui.QIcon(self.app.resource_location + '/milling_tool32.png'))
+        self.milling_button.setIcon(self._get_icon('milling_tool', 32))
         self.milling_button.setToolTip(
             _("Generate a Geometry for milling drills or slots in an Excellon object.")
         )
@@ -788,7 +801,7 @@ class ExcellonObjectUI(ObjectUI):
 
         # UTILITIES BUTTON
         self.util_button = FCButton('%s' % _("Utilities").upper(), checkable=True, bold=True)
-        self.util_button.setIcon(QtGui.QIcon(self.app.resource_location + '/settings18.png'))
+        self.util_button.setIcon(self._get_icon('settings', 18))
         self.util_button.setToolTip(_("Show the Utilities."))
         self.custom_box.addWidget(self.util_button)
 
@@ -1057,7 +1070,7 @@ class GeometryObjectUI(ObjectUI):
 
         # Milling Tool - will create GCode for slot holes
         self.milling_button = FCButton(_('Milling'), bold=True)
-        self.milling_button.setIcon(QtGui.QIcon(self.app.resource_location + '/milling_tool32.png'))
+        self.milling_button.setIcon(self._get_icon('milling_tool', 32))
         self.milling_button.setToolTip(
             _("Generate a CNCJob by milling a Geometry.")
         )
@@ -1095,7 +1108,7 @@ class GeometryObjectUI(ObjectUI):
 
         # UTILITIES BUTTON
         self.util_button = FCButton('%s' % _("Utilities").upper(), checkable=True, bold=True)
-        self.util_button.setIcon(QtGui.QIcon(self.app.resource_location + '/settings18.png'))
+        self.util_button.setIcon(self._get_icon('settings', 18))
         self.util_button.setToolTip(_("Show the Utilities."))
         self.custom_box.addWidget(self.util_button)
 
@@ -1459,7 +1472,7 @@ class CNCObjectUI(ObjectUI):
 
         # Open the job in the sender; opening does not start machine motion.
         self.grbl_sender_button = FCButton(_('Open in G-code Sender'), bold=True)
-        self.grbl_sender_button.setIcon(QtGui.QIcon(self.app.resource_location + '/app24.png'))
+        self.grbl_sender_button.setIcon(self._get_icon('app', 24))
         self.grbl_sender_button.setToolTip(
             _("Open this CNCJob in the G-code Sender. Review the program and connect a controller before starting.")
         )

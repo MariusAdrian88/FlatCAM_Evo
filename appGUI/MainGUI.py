@@ -113,6 +113,14 @@ class MainGUI(QtWidgets.QMainWindow):
             return color
 
     # https://www.w3.org/TR/SVG11/types.html#ColorKeywords
+    def _get_icon(self, name, size=32):
+        getter = getattr(self.app, 'get_icon', None)
+        if callable(getter):
+            icon = getter(name, size)
+            if isinstance(icon, QtGui.QIcon):
+                return icon
+        return QtGui.QIcon()
+
     def __init__(self, app):
         super(MainGUI, self).__init__()
 
@@ -166,7 +174,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.menufilenew.setToolTipsVisible(True)
 
         self.menufilenewgeo = self.menufilenew.addAction(
-            QtGui.QIcon(self.app.resource_location + '/new_file_geo16.png'), '%s\t%s' % (_('Geometry'), _('N')))
+            self._get_icon('new_file_geo', 16), '%s\t%s' % (_('Geometry'), _('N')))
         self.menufilenewgeo.setToolTip(
             _("Will create a new, empty Geometry Object.")
         )
@@ -200,12 +208,12 @@ class MainGUI(QtWidgets.QMainWindow):
         self.menufile_open.addSeparator()
 
         # Open Gerber ...
-        self.menufileopengerber = QtGui.QAction(QtGui.QIcon(self.app.resource_location + '/open_gerber32.png'),
+        self.menufileopengerber = QtGui.QAction(self._get_icon('open_gerber', 32),
                                                 '%s...\t%s' % (_('Open Gerber'), _('Ctrl+G')), self)
         self.menufile_open.addAction(self.menufileopengerber)
 
         # Open Excellon ...
-        self.menufileopenexcellon = QtGui.QAction(QtGui.QIcon(self.app.resource_location + '/open_excellon32.png'),
+        self.menufileopenexcellon = QtGui.QAction(self._get_icon('open_excellon', 32),
                                                   '%s...\t%s' % (_('Open Excellon'), _('Ctrl+E')), self)
         self.menufile_open.addAction(self.menufileopenexcellon)
 
@@ -491,16 +499,16 @@ class MainGUI(QtWidgets.QMainWindow):
         # ########################################################################
         self.menuedit = self.menu.addMenu(_('Edit'))
         self.menuedit_undo = self.menuedit.addAction(
-            QtGui.QIcon(self.app.resource_location + '/undo64.png'),
+            self._get_icon('undo', 64),
             '%s	%s' % (_('Undo'), _('Ctrl+Z')))
         self.menuedit_redo = self.menuedit.addAction(
-            QtGui.QIcon(self.app.resource_location + '/redo64.png'),
+            self._get_icon('redo', 64),
             '%s	%s' % (_('Redo'), _('Ctrl+Shift+Z')))
         self.menuedit_undo.setEnabled(False)
         self.menuedit_redo.setEnabled(False)
         # the Undo / Redo buttons of the title bar (made once: a toolbar rebuild does not replace them)
-        self.undo_btn = QtGui.QAction(QtGui.QIcon(self.app.resource_location + '/undo64.png'), _("Undo"), self)
-        self.redo_btn = QtGui.QAction(QtGui.QIcon(self.app.resource_location + '/redo64.png'), _("Redo"), self)
+        self.undo_btn = QtGui.QAction(self._get_icon('undo', 64), _("Undo"), self)
+        self.redo_btn = QtGui.QAction(self._get_icon('redo', 64), _("Redo"), self)
         self.undo_btn.setEnabled(False)
         self.redo_btn.setEnabled(False)
         # Separator
@@ -708,7 +716,7 @@ class MainGUI(QtWidgets.QMainWindow):
             QtGui.QIcon(self.app.resource_location + '/fscreen32.png'),
             '%s\t%s' % (_("Toggle FullScreen"), _('Alt+F10')))
         self.menuview_toggle_parea = self.menuview.addAction(
-            QtGui.QIcon(self.app.resource_location + '/plot32.png'),
+            self._get_icon('plot', 32),
             '%s\t%s' % (_("Toggle Plot Area"), _('Ctrl+F10')))
         self.menuview_toggle_notebook = self.menuview.addAction(
             QtGui.QIcon(self.app.resource_location + '/notebook32.png'),
@@ -777,7 +785,7 @@ class MainGUI(QtWidgets.QMainWindow):
             QtGui.QIcon(self.app.resource_location + '/refresh16.png'),
             '%s\t%s' % (_('Check for Updates'), ''))
         self.menuhelp_revert_update = self.menuhelp.addAction(
-            QtGui.QIcon(self.app.resource_location + '/undo16.png'),
+            self._get_icon('undo', 16),
             '%s\t%s' % (_('Revert to Previous Version'), ''))
         self.menuhelp_revert_update.setEnabled(False)
 
@@ -1147,7 +1155,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.menuprojectcopy = self.menuproject.addAction(
             QtGui.QIcon(self.app.resource_location + '/copy32.png'), _('Copy'))
         self.menuprojectdelete = self.menuproject.addAction(
-            QtGui.QIcon(self.app.resource_location + '/delete32.png'), _('Delete'))
+            self._get_icon('delete', 32), _('Delete'))
         self.menuprojectsave = self.menuproject.addAction(
             QtGui.QIcon(self.app.resource_location + '/save_as.png'), _('Save'))
         self.menuprojectexport = self.menuproject.addMenu(
@@ -1314,10 +1322,10 @@ class MainGUI(QtWidgets.QMainWindow):
         # ########################## File Toolbar# ###############################
         # ########################################################################
         self.file_open_gerber_btn = self.toolbarfile.addAction(
-            QtGui.QIcon(self.app.resource_location + '/open_gerber32.png'), _("Gerber"))
+            self._get_icon('open_gerber', 32), _("Gerber"))
         self.file_open_gerber_btn.setToolTip(_("Open a Gerber file."))
         self.file_open_excellon_btn = self.toolbarfile.addAction(
-            QtGui.QIcon(self.app.resource_location + '/open_excellon32.png'), _("Excellon"))
+            self._get_icon('open_excellon', 32), _("Excellon"))
         self.file_open_excellon_btn.setToolTip(_("Open a Excellon file."))
         # the project commands are in the File menu and in the menu of the project combobox
 
@@ -1413,14 +1421,14 @@ class MainGUI(QtWidgets.QMainWindow):
         # ########################## Tools Toolbar# ##############################
         # ########################################################################
         self.drill_btn = self.toolbarplugins.addAction(
-            QtGui.QIcon(self.app.resource_location + '/drill32.png'), _("Drilling"))
+            self._get_icon('drill', 32), _("Drilling"))
         self.mill_btn = self.toolbarplugins.addAction(
-            QtGui.QIcon(self.app.resource_location + '/milling_tool32.png'), _("Milling"))
+            self._get_icon('milling_tool', 32), _("Milling"))
 
         self.toolbarplugins.addSeparator()
 
         self.isolation_btn = self.toolbarplugins.addAction(
-            QtGui.QIcon(self.app.resource_location + '/iso32.png'), _("Isolation"))
+            self._get_icon('iso', 32), _("Isolation"))
         self.ncc_btn = self.toolbarplugins.addAction(
             QtGui.QIcon(self.app.resource_location + '/ncc32.png'), _("NCC"))
         self.paint_btn = self.toolbarplugins.addAction(
@@ -1709,7 +1717,7 @@ class MainGUI(QtWidgets.QMainWindow):
 
         self.pref_status_label = FCLabel()
         self.pref_status_label.setToolTip(_("Preferences"))
-        self.pref_status_label.setPixmap(QtGui.QPixmap(self.app.resource_location + '/settings18.png'))
+        self.pref_status_label.setPixmap(self._get_icon('settings', 18).pixmap(18, 18))
         self.status_toolbar.addWidget(self.pref_status_label)
         self.status_toolbar.addWidget(FCLabel(" "))
 
@@ -1772,7 +1780,7 @@ class MainGUI(QtWidgets.QMainWindow):
         # the Messages dock is the home dock of the lower group: it is the front tab by default, on show
         # and after a saved layout is regrouped; the TCL Shell and the System Shell are tabs of the group
         self.messages_dock = FCDock(_("Messages"))     # DockTabs sets its close: back to the bottom, never hidden
-        self.messages_dock.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app24.png'))
+        self.messages_dock.setWindowIcon(self._get_icon('app', 24))
         self.messages_dock.setObjectName('Messages_DockWidget')
         self.messages_dock.setAllowedAreas(QtCore.Qt.DockWidgetArea.AllDockWidgetAreas)
         # the close moves a dock back to the bottom; only the Toggle Shell action hides the whole group
@@ -1795,16 +1803,16 @@ class MainGUI(QtWidgets.QMainWindow):
         self.messages.bind(self.messages_dock)
         # the Tcl shell widget is set into this dock when the shell is created (FCShell)
         self.shell_dock = self.dock_tabs.add("Shell_DockWidget", _("TCL Shell"), QtWidgets.QWidget())
-        self.shell_dock.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app24.png'))
+        self.shell_dock.setWindowIcon(self._get_icon('app', 24))
         from appPlugins.ToolShell.SystemShellPage import SystemShellPage
         self.system_shell_page = SystemShellPage(self.app)
         self.system_shell_dock = self.dock_tabs.add("SystemShell_DockWidget", _("System Shell"), self.system_shell_page)
         self.system_shell_page.bind(self.system_shell_dock)
-        self.system_shell_dock.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app24.png'))
+        self.system_shell_dock.setWindowIcon(self._get_icon('app', 24))
 
         # ####################### GRBL Console DOCK ##############################
         self.grbl_console_dock = FCDock(_("G-code Sender"), close_callback=self.on_grbl_console_closed)
-        self.grbl_console_dock.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app24.png'))
+        self.grbl_console_dock.setWindowIcon(self._get_icon('app', 24))
         self.grbl_console_dock.setObjectName('GrblConsole_DockWidget')
         self.grbl_console_dock.setAllowedAreas(QtCore.Qt.DockWidgetArea.AllDockWidgetAreas)
         self.grbl_console_dock.setFeatures(
@@ -1935,7 +1943,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.cmenu_newmenu = self.popMenu.addMenu(
             QtGui.QIcon(self.app.resource_location + '/file32.png'), _("New"))
         self.popmenu_new_geo = self.cmenu_newmenu.addAction(
-            QtGui.QIcon(self.app.resource_location + '/new_file_geo16.png'), _("Geometry"))
+            self._get_icon('new_file_geo', 16), _("Geometry"))
         self.popmenu_new_grb = self.cmenu_newmenu.addAction(
             QtGui.QIcon(self.app.resource_location + '/new_file_grb16.png'), "Gerber")
         self.popmenu_new_exc = self.cmenu_newmenu.addAction(
@@ -2084,9 +2092,9 @@ class MainGUI(QtWidgets.QMainWindow):
         self.grb_editor_cmenu.addAction(self.grb_snap_grid_menuitem)
 
         self.e_editor_cmenu = self.popMenu.addMenu(
-            QtGui.QIcon(self.app.resource_location + '/drill32.png'), _("Exc Editor"))
+            self._get_icon('drill', 32), _("Exc Editor"))
         self.drill = self.e_editor_cmenu.addAction(
-            QtGui.QIcon(self.app.resource_location + '/open_excellon32.png'), _("Drill"))
+            self._get_icon('open_excellon', 32), _("Drill"))
         self.drill_array = self.e_editor_cmenu.addAction(
             QtGui.QIcon(self.app.resource_location + '/addarray32.png'), _("Drill Array"))
         self.e_editor_cmenu.addSeparator()
@@ -2101,7 +2109,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.popMenu.addSeparator()
         self.popmenu_copy = self.popMenu.addAction(QtGui.QIcon(self.app.resource_location + '/copy32.png'), _("Copy"))
         self.popmenu_delete = self.popMenu.addAction(
-            QtGui.QIcon(self.app.resource_location + '/delete32.png'), _("Delete"))
+            self._get_icon('delete', 32), _("Delete"))
         self.popmenu_edit = self.popMenu.addAction(
             QtGui.QIcon(self.app.resource_location + '/edit32.png'), _("Edit"))
         self.popmenu_save = self.popMenu.addAction(
@@ -2187,13 +2195,11 @@ class MainGUI(QtWidgets.QMainWindow):
         # ########################## SET GUI Elements # ##########################
         # ########################################################################
         self.app_icon = QtGui.QIcon()
-        self.app_icon.addFile(self.app.resource_location + '/app16.png', QtCore.QSize(16, 16))
-        self.app_icon.addFile(self.app.resource_location + '/app24.png', QtCore.QSize(24, 24))
-        self.app_icon.addFile(self.app.resource_location + '/app32.png', QtCore.QSize(32, 32))
-        self.app_icon.addFile(self.app.resource_location + '/app48.png', QtCore.QSize(48, 48))
-        self.app_icon.addFile(self.app.resource_location + '/app64.png', QtCore.QSize(64, 64))
-        self.app_icon.addFile(self.app.resource_location + '/app128.png', QtCore.QSize(128, 128))
-        self.app_icon.addFile(self.app.resource_location + '/app256.png', QtCore.QSize(256, 256))
+        for _size in (16, 24, 32, 48, 64, 128, 256):
+            _icon = self._get_icon('app', _size)
+            _pix = _icon.pixmap(_size, _size)
+            if not _pix.isNull():
+                self.app_icon.addPixmap(_pix)
         self.setWindowIcon(self.app_icon)
 
         self.build_titlebar()
@@ -2647,7 +2653,7 @@ class MainGUI(QtWidgets.QMainWindow):
             title = _("Clear GUI Settings")
             txt = _("Are you sure you want to delete the GUI Settings? \n")
             msgbox.setWindowTitle(title)  # taskbar still shows it
-            msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
+            msgbox.setWindowIcon(self._get_icon('app', 128))
             msgbox.setText('<b>%s</b>' % title)
             msgbox.setInformativeText(txt)
             msgbox.setIconPixmap(QtGui.QPixmap(self.app.resource_location + '/trash32.png'))
@@ -2679,10 +2685,10 @@ class MainGUI(QtWidgets.QMainWindow):
         # ##################### File Toolbar #####################################
         # ########################################################################
         self.file_open_gerber_btn = self.toolbarfile.addAction(
-            QtGui.QIcon(self.app.resource_location + '/open_gerber32.png'), _("Gerber"))
+            self._get_icon('open_gerber', 32), _("Gerber"))
         self.file_open_gerber_btn.setToolTip(_("Open a Gerber file."))
         self.file_open_excellon_btn = self.toolbarfile.addAction(
-            QtGui.QIcon(self.app.resource_location + '/open_excellon32.png'), _("Excellon"))
+            self._get_icon('open_excellon', 32), _("Excellon"))
         self.file_open_excellon_btn.setToolTip(_("Open a Excellon file."))
         # the project commands are in the File menu and in the menu of the project combobox
 
@@ -2777,14 +2783,14 @@ class MainGUI(QtWidgets.QMainWindow):
         # ######################### Tools Toolbar #################################
         # #########################################################################
         self.drill_btn = self.toolbarplugins.addAction(
-            QtGui.QIcon(self.app.resource_location + '/drill32.png'), _("Drilling"))
+            self._get_icon('drill', 32), _("Drilling"))
         self.mill_btn = self.toolbarplugins.addAction(
-            QtGui.QIcon(self.app.resource_location + '/milling_tool32.png'), _("Milling"))
+            self._get_icon('milling_tool', 32), _("Milling"))
 
         self.toolbarplugins.addSeparator()
 
         self.isolation_btn = self.toolbarplugins.addAction(
-            QtGui.QIcon(self.app.resource_location + '/iso32.png'), _("Isolation"))
+            self._get_icon('iso', 32), _("Isolation"))
 
         self.ncc_btn = self.toolbarplugins.addAction(
             QtGui.QIcon(self.app.resource_location + '/ncc32.png'), _("NCC"))
