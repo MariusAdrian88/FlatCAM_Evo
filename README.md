@@ -242,4 +242,5 @@ FlatCAM Evo is released under the [MIT License](LICENSE).
 Many contributors and translators helped FlatCAM and FlatCAM Evo. The list is in the program, in
 **Help > About**. If you are not in the list and you have contributed, please let me know.
 The icons come from Freepik, Pixel perfect, Anggara and Kharisma (flaticon.com), Icons8
-and oNline Web Fonts.
+and oNline Web Fonts. The application also ships its own multi-color SVG icon theme under
+`assets/icons/`, which takes precedence over these raster icons.

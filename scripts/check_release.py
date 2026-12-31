@@ -25,6 +25,12 @@ def check_release(executable):
     missing_icons = [str(icon.relative_to(lib_dir)) for icon in icons if not icon.is_file()]
     if missing_icons:
         raise RuntimeError(f'Bundled MCP icons are missing from {lib_dir}: {", ".join(missing_icons)}')
+    # The SVG icon theme (appCommon/IconTheme.py) rides along under lib/assets/icons.
+    theme_icons = ['app', 'iso', 'drill', 'mcp_start', 'mcp_stop']
+    missing_theme = [f'{name}.svg' for name in theme_icons
+                     if not (lib_dir / 'assets' / 'icons' / f'{name}.svg').is_file()]
+    if missing_theme:
+        raise RuntimeError(f'Bundled icon theme is missing from {lib_dir}: {", ".join(missing_theme)}')
     for catalog in catalogs:
         try:
             with catalog.open('rb') as stream:

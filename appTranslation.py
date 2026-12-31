@@ -127,11 +127,15 @@ def on_language_apply_click(app, restart=False):
         msgbox.setWindowTitle('%s ...' % _("Apply Language"))  # taskbar still shows it
         get_icon = getattr(app, 'get_icon', None)
         _ic = get_icon('app', 128) if callable(get_icon) else None
-        msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(resource_loc + '/app128.png'))
+        # Tolerate a monkeypatched QtGui.QIcon (tests replace it with a Mock()): isinstance()
+        # raises TypeError on a non-type, so only check real types -- anything else is not a usable icon.
+        _icon_ok = isinstance(QtGui.QIcon, type) and isinstance(_ic, QtGui.QIcon)
+        msgbox.setWindowIcon(_ic if _icon_ok else QtGui.QIcon(resource_loc + '/app128.png'))
         msgbox.setText('<b>%s</b>' % title)
         msgbox.setInformativeText(txt)
         _lang = get_icon('language', 32) if callable(get_icon) else None
-        _lang = _lang if isinstance(_lang, QtGui.QIcon) else QtGui.QIcon(resource_loc + '/language32.png')
+        _lang_ok = isinstance(QtGui.QIcon, type) and isinstance(_lang, QtGui.QIcon)
+        _lang = _lang if _lang_ok else QtGui.QIcon(resource_loc + '/language32.png')
         msgbox.setIconPixmap(_lang.pixmap(32, 32))
 
         bt_yes = msgbox.addButton(_("Yes"), QtWidgets.QMessageBox.ButtonRole.YesRole)
@@ -354,7 +358,10 @@ def _restart_steps(app):
         msgbox.setWindowTitle('%s ...' % _("Restart"))  # taskbar still shows it
         get_icon = getattr(app, 'get_icon', None)
         _ic = get_icon('app', 128) if callable(get_icon) else None
-        msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(resource_loc + '/app128.png'))
+        # Tolerate a monkeypatched QtGui.QIcon (tests replace it with a Mock()): isinstance()
+        # raises TypeError on a non-type, so only check real types -- anything else is not a usable icon.
+        _icon_ok = isinstance(QtGui.QIcon, type) and isinstance(_ic, QtGui.QIcon)
+        msgbox.setWindowIcon(_ic if _icon_ok else QtGui.QIcon(resource_loc + '/app128.png'))
         msgbox.setText('<b>%s</b>' % title)
         msgbox.setInformativeText(txt)
         msgbox.setIcon(QtWidgets.QMessageBox.Icon.Critical)

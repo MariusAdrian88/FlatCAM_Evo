@@ -19,6 +19,9 @@ def icon_or_legacy(app_obj, name, size, fallback_file):
     get_icon = getattr(app_obj, 'get_icon', None)
     if callable(get_icon):
         icon = get_icon(name, size)
-        if isinstance(icon, QtGui.QIcon):
+        # Tolerate a monkeypatched QtGui.QIcon (tests replace it with a Mock()): isinstance()
+        # raises TypeError on a non-type, so only check real types -- anything else is not a usable icon.
+        icon_cls = QtGui.QIcon
+        if isinstance(icon_cls, type) and isinstance(icon, icon_cls):
             return icon
     return QtGui.QIcon((getattr(app_obj, 'resource_location', '') or '') + fallback_file)

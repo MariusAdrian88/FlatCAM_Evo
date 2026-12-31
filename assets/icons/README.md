@@ -14,6 +14,10 @@ active theme before rendering (Qt SVG does not resolve CSS custom properties).
 - If no SVG exists, the resolver falls back to the legacy raster resources
   (`assets/resources/` for light, `assets/resources/dark_resources/` for dark).
 
+The raster files under `assets/resources/` stay as legacy fallback for mock apps and
+names outside the SVG catalog; the SVG theme takes precedence whenever
+`assets/icons/<name>.svg` exists (S5).
+
 ## Grid / geometry contract
 
 Derived from the chosen workbench direction `design/icon-theme/02-outline-duotone.html`
