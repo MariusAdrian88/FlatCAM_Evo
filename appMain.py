@@ -177,6 +177,20 @@ def _release_build_identity(app, fallback=""):
     return str(fallback or "")
 
 
+def _icon_or_legacy(app_obj, name, size, fallback_file):
+    """Return a themed QIcon, or the legacy raster icon under ``resource_location``.
+
+    Lightweight test doubles that bind App methods have no ``get_icon``: fall back to the
+    legacy raster instead of raising. A real App returns ``get_icon(name, size)`` unchanged.
+    """
+    get_icon = getattr(app_obj, 'get_icon', None)
+    if callable(get_icon):
+        icon = get_icon(name, size)
+        if isinstance(icon, QtGui.QIcon):
+            return icon
+    return QtGui.QIcon((getattr(app_obj, 'resource_location', '') or '') + fallback_file)
+
+
 # object kind -> name of the App attribute that holds its editor
 _EDITOR_ATTR_BY_KIND = {
     'geometry': 'geo_editor',
@@ -1453,7 +1467,7 @@ class App(QtCore.QObject):
         self.trayIcon = None
         if app_option(self, 'global_systray_icon') and not self.headless:
             self.trayIcon = AppSystemTray(app=self,
-                                          icon=self.get_icon('app', 32),
+                                          icon=_icon_or_legacy(self, 'app', 32, '/app32.png'),
                                           parent=self.parent_w)
 
         # ############################################ SETUP RECENT ITEMS ###########################################
@@ -2175,7 +2189,7 @@ class App(QtCore.QObject):
         msgbox = FCMessageBox(parent=self.ui)
         title = _("Run TCL script")
         msgbox.setWindowTitle(title)  # taskbar still shows it
-        msgbox.setWindowIcon(self.get_icon('app', 128))
+        msgbox.setWindowIcon(_icon_or_legacy(self, 'app', 128, '/app128.png'))
         msgbox.setText('<b>%s</b>' % _("Run this script?"))
         # rich text with the path escaped: a file name with < > & in it (possible on Linux) is shown as it is
         msgbox.setInformativeText('<p>%s</p><p>%s</p>' % (
@@ -2198,7 +2212,7 @@ class App(QtCore.QObject):
                     'panel': _("Close the GCode sender panel?")}[reason]
         msgbox = QtWidgets.QMessageBox(self.ui)
         msgbox.setWindowTitle(_("Machine connected"))
-        msgbox.setWindowIcon(self.get_icon('app', 128))
+        msgbox.setWindowIcon(_icon_or_legacy(self, 'app', 128, '/app128.png'))
         msgbox.setText('<b>%s</b>' % _("A machine is connected to the GCode sender."))
         msgbox.setInformativeText(question)
         msgbox.setIcon(QtWidgets.QMessageBox.Icon.Warning)
@@ -2375,7 +2389,7 @@ class App(QtCore.QObject):
         self.rules_tool.install(icon=QtGui.QIcon(self.resource_location + '/rules32.png'), pos=analysis_menu)
 
         self.optimal_tool = ToolOptimal(self)
-        self.optimal_tool.install(icon=self.get_icon('open_excellon', 32),
+        self.optimal_tool.install(icon=_icon_or_legacy(self, 'open_excellon', 32, '/open_excellon32.png'),
                                   pos=analysis_menu)
 
         self.move_tool = ToolMove(self)
@@ -2403,7 +2417,7 @@ class App(QtCore.QObject):
 
         # Isolation, Follow, Drilling and Milling go before Cutout, in the order of the work
         self.isolation_tool = ToolIsolation(self)
-        self.isolation_tool.install(icon=self.get_icon('iso', 16), pos=machining_menu,
+        self.isolation_tool.install(icon=_icon_or_legacy(self, 'iso', 16, '/iso_16.png'), pos=machining_menu,
                                     before=self.cutout_tool.menuAction)
 
         self.follow_tool = ToolFollow(self)
@@ -2411,10 +2425,10 @@ class App(QtCore.QObject):
                                  before=self.cutout_tool.menuAction)
 
         self.drilling_tool = ToolDrilling(self)
-        self.drilling_tool.install(icon=self.get_icon('drill', 32),
+        self.drilling_tool.install(icon=_icon_or_legacy(self, 'drill', 32, '/drill32.png'),
                                    pos=machining_menu, before=self.cutout_tool.menuAction)
         self.milling_tool = ToolMilling(self)
-        self.milling_tool.install(icon=self.get_icon('milling_tool', 32),
+        self.milling_tool.install(icon=_icon_or_legacy(self, 'milling_tool', 32, '/milling_tool32.png'),
                                   pos=machining_menu, before=self.cutout_tool.menuAction)
 
         self.levelling_tool = ToolLevelling(self)
@@ -2491,7 +2505,7 @@ class App(QtCore.QObject):
             self.image_tool = None
 
         self.pcb_wizard_tool = PcbWizard(self)
-        self.pcb_wizard_tool.install(icon=self.get_icon('drill', 32),
+        self.pcb_wizard_tool.install(icon=_icon_or_legacy(self, 'drill', 32, '/drill32.png'),
                                      pos=self.ui.menufileimport)
 
         # create a list of plugins references
@@ -3003,7 +3017,7 @@ class App(QtCore.QObject):
             title = _("Exit Editor")
             txt = _("Do you want to save the changes?")
             msgbox.setWindowTitle(title)  # taskbar still shows it
-            msgbox.setWindowIcon(self.get_icon('app', 128))
+            msgbox.setWindowIcon(_icon_or_legacy(self, 'app', 128, '/app128.png'))
             msgbox.setText('<b>%s</b>' % title)
             msgbox.setInformativeText(txt)
             msgbox.setIconPixmap(QtGui.QPixmap(self.resource_location + '/save_as.png'))
