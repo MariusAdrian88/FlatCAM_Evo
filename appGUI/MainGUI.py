@@ -2179,7 +2179,8 @@ class MainGUI(QtWidgets.QMainWindow):
         self.activity_view = FlatCAMActivityView(
             icon_location=self.app.resource_location,
             icon_kind=_database_option(self.app, "global_activity_icon"),
-            replot_callback=self.app.on_toolbar_replot
+            replot_callback=self.app.on_toolbar_replot,
+            app=self.app
         )
         self.infobar.addWidget(self.activity_view)
 
