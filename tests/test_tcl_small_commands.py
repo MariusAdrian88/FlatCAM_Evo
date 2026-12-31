@@ -294,6 +294,30 @@ def test_signaled_command_error_has_original_traceback_and_no_gui_message(qt_app
     app.inform.emit.assert_not_called()
 
 
+def test_a_command_leaves_the_connections_of_others_alone(qt_app):
+    """
+    PyQt 6.12.2 can remove another connection when a signal is disconnected by its connection handle. So the end of a
+    command could break a menu entry, or the wait for a background command, which then lasted its whole timeout.
+    """
+    class Informer(QtCore.QObject):
+        inform = QtCore.pyqtSignal(str)
+
+    informer = Informer()
+    app = make_app()
+    app.inform = informer.inform
+    chosen = []
+    # 100 menus, as only the connections that come before the one of the command in the table of PyQt are in danger
+    menus = [QtWidgets.QMenu() for _ in range(100)]
+    entries = [menu.addAction('entry', lambda number=number: chosen.append(number))
+               for number, menu in enumerate(menus)]
+    app.shell.tcl.createcommand('test_command', Command(app).execute_wrapper)
+    for _ in range(10):
+        assert app.shell.tcl.eval('test_command') == 'ordinary text'
+    for entry in entries:
+        entry.trigger()
+    assert chosen == list(range(100))
+
+
 class FakeCollection(QtCore.QObject):
     """A collection that, like the real one, takes the objects of a worker by a queued signal."""
     created = QtCore.pyqtSignal(object)
