@@ -1688,13 +1688,19 @@ class AppGeoEditor(QtCore.QObject):
     def on_menu_request(self, pos):
         menu = QtWidgets.QMenu()
 
-        delete_action = menu.addAction(QtGui.QIcon(self.app.resource_location + '/delete32.png'), _("Delete"))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('delete', 32) if callable(get_icon) else None
+        delete_action = menu.addAction(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/delete32.png'),
+            _("Delete"))
         delete_action.triggered.connect(self.delete_selected)
 
         menu.addSeparator()
 
-        orientation_change = menu.addAction(QtGui.QIcon(self.app.resource_location + '/orientation32.png'),
-                                            _("Change"))
+        _ic = get_icon('orientation', 32) if callable(get_icon) else None
+        orientation_change = menu.addAction(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/orientation32.png'),
+            _("Change"))
         orientation_change.triggered.connect(self.on_change_orientation)
 
         if not self.ui.tw.selectedItems():
@@ -4128,7 +4134,10 @@ class AppGeoEditorUI:
         self.tools_box.addLayout(self.title_box)
 
         # ## Page Title icon
-        pixmap = QtGui.QPixmap(self.app.resource_location + '/app32.png')
+        get_icon = getattr(self.app, 'get_icon', None)
+        icon = get_icon('app', 32) if callable(get_icon) else None
+        icon = icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app32.png')
+        pixmap = icon.pixmap(32, 32)
         self.icon = FCLabel()
         self.icon.setPixmap(pixmap)
         self.title_box.addWidget(self.icon, stretch=0)
@@ -4304,7 +4313,10 @@ class AppGeoEditorUI:
         is_ccw_lbl = FCLabel('%s:' % _("Is CCW"), bold=True)
         self.is_ccw_entry = FCLabel('None')
         self.change_orientation_btn = FCButton(_("Change"))
-        self.change_orientation_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/orientation32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('orientation', 32) if callable(get_icon) else None
+        self.change_orientation_btn.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/orientation32.png'))
         self.change_orientation_btn.setToolTip(
             _("Change the orientation of the geometric element.\n"
               "Works for LinearRing and Polygons.")
@@ -4507,7 +4519,10 @@ class AppGeoEditorUI:
 
         # Editor
         self.exit_editor_button = FCButton(_('Exit Editor'), bold=True)
-        self.exit_editor_button.setIcon(QtGui.QIcon(self.app.resource_location + '/power16.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('power', 16) if callable(get_icon) else None
+        self.exit_editor_button.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/power16.png'))
         self.exit_editor_button.setToolTip(
             _("Exit from Editor.")
         )

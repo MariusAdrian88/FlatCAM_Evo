@@ -597,7 +597,9 @@ class ProjectManager(QtCore.QObject):
 
         msgbox = FCMessageBox(parent=self.app.ui)
         msgbox.setWindowTitle(title)
-        msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('app', 128) if callable(get_icon) else None
+        msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app128.png'))
         msgbox.setText('<b>%s</b>' % title)
         msgbox.setInformativeText(text)
         msgbox.setIcon(QtWidgets.QMessageBox.Icon.Question)
@@ -617,7 +619,9 @@ class ProjectManager(QtCore.QObject):
         title = _("Save changes")
         msgbox = FCMessageBox(parent=self.app.ui)
         msgbox.setWindowTitle(title)
-        msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('app', 128) if callable(get_icon) else None
+        msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app128.png'))
         msgbox.setText('<b>%s</b>' % title)
         msgbox.setInformativeText('%s: %s\n%s' % (_("The project has changes"), ctx.name,
                                                   _("Do you want to Save the project?")))

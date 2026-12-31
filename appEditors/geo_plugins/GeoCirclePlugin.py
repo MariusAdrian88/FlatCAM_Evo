@@ -159,10 +159,16 @@ class CircleEditorTool(AppToolEditor):
             # remove selections when adding a new rectangle
             self.draw_app.selected = []
             self.ui.add_button.set_value(_("Add"))
-            self.ui.add_button.setIcon(QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+            get_icon = getattr(self.app, 'get_icon', None)
+            _ic = get_icon('plus', 16) if callable(get_icon) else None
+            self.ui.add_button.setIcon(
+                _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus16.png'))
         else:
             self.ui.add_button.set_value(_("Apply"))
-            self.ui.add_button.setIcon(QtGui.QIcon(self.app.resource_location + '/apply32.png'))
+            get_icon = getattr(self.app, 'get_icon', None)
+            _ic = get_icon('apply', 32) if callable(get_icon) else None
+            self.ui.add_button.setIcon(
+                _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/apply32.png'))
 
     @property
     def radius_x(self):
@@ -280,7 +286,10 @@ class CircleEditorUI:
 
         # Radius link
         self.radius_link_btn = QtWidgets.QToolButton()
-        self.radius_link_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/link32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('link', 32) if callable(get_icon) else None
+        self.radius_link_btn.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/link32.png'))
         self.radius_link_btn.setSizePolicy(QtWidgets.QSizePolicy.Policy.MinimumExpanding,
                                            QtWidgets.QSizePolicy.Policy.Expanding)
         self.radius_link_btn.setCheckable(True)
@@ -288,7 +297,10 @@ class CircleEditorUI:
 
         # Buttons
         self.add_button = FCButton(_("Add"))
-        self.add_button.setIcon(QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('plus', 16) if callable(get_icon) else None
+        self.add_button.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus16.png'))
         grid0.addWidget(self.add_button, 18, 0, 1, 3)
 
         GLay.set_common_column_size([grid0, pos_grid, rad_grid], 0)

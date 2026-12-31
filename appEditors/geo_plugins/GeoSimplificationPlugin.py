@@ -288,7 +288,10 @@ class SimplificationEditorUI:
 
         # Simplification button
         self.simplification_btn = FCButton(_("Simplify"), bold=True)
-        self.simplification_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/simplify32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('simplify', 32) if callable(get_icon) else None
+        self.simplification_btn.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/simplify32.png'))
         self.simplification_btn.setToolTip(
             _("Simplify a geometry element by reducing its vertex points number.")
         )

@@ -76,9 +76,11 @@ class AppGCodeEditor(QtCore.QObject):
 
         # add the Exit Editor action to the context menu
         QtGui.QIcon(self.app.resource_location + '/power16.png'), _("Exit Editor")
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('power', 16) if callable(get_icon) else None
         self.edit_area.add_action_to_context_menu(text=_("Exit Editor"),
                                                   shortcut=_("Ctrl+S"),
-                                                  icon=QtGui.QIcon(self.app.resource_location + '/power16.png'),
+                                                  icon=_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/power16.png'),
                                                   callback=self.app.on_editing_finished,
                                                   separator='before')
 
@@ -811,7 +813,10 @@ class AppGCodeEditorUI:
         self.edit_box.addLayout(self.title_box)
 
         # ## Page Title icon
-        pixmap = QtGui.QPixmap(self.app.resource_location + '/app32.png')
+        get_icon = getattr(self.app, 'get_icon', None)
+        icon = get_icon('app', 32) if callable(get_icon) else None
+        icon = icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app32.png')
+        pixmap = icon.pixmap(32, 32)
         self.icon = FCLabel()
         self.icon.setPixmap(pixmap)
         self.title_box.addWidget(self.icon, stretch=0)
@@ -934,7 +939,10 @@ class AppGCodeEditorUI:
 
         # Editor
         self.exit_editor_button = FCButton(_('Exit Editor'), bold=True)
-        self.exit_editor_button.setIcon(QtGui.QIcon(self.app.resource_location + '/power16.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('power', 16) if callable(get_icon) else None
+        self.exit_editor_button.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/power16.png'))
         self.exit_editor_button.setToolTip(
             _("Exit from Editor.")
         )

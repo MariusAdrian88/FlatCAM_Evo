@@ -3977,9 +3977,11 @@ class AppGerberEditor(QtCore.QObject):
         # ############################### TOOLS TABLE context menu ####################################################
         # #############################################################################################################
         self.ui.apertures_table.setupContextMenu()
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('trash', 16) if callable(get_icon) else None
         self.ui.apertures_table.addContextMenu(
             _("Delete"), lambda: self.on_aperture_delete(),
-            icon=QtGui.QIcon(self.app.resource_location + "/trash16.png"))
+            icon=_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + "/trash16.png"))
         self.app.log.debug("Initialization of the Gerber Editor is finished ...")
 
     def make_callback(self, the_tool):
@@ -8238,7 +8240,10 @@ class AppGerberEditorUI:
         layout.addLayout(self.title_box)
 
         # Page Title icon
-        pixmap = QtGui.QPixmap(self.app.resource_location + '/app32.png')
+        get_icon = getattr(self.app, 'get_icon', None)
+        icon = get_icon('app', 32) if callable(get_icon) else None
+        icon = icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app32.png')
+        pixmap = icon.pixmap(32, 32)
         self.icon = FCLabel()
         self.icon.setPixmap(pixmap)
         self.title_box.addWidget(self.icon, stretch=0)
@@ -8423,7 +8428,10 @@ class AppGerberEditorUI:
 
         self.addaperture_btn = QtWidgets.QToolButton()
         self.addaperture_btn.setSizePolicy(QtWidgets.QSizePolicy.Policy.Minimum, QtWidgets.QSizePolicy.Policy.Expanding)
-        self.addaperture_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('plus', 16) if callable(get_icon) else None
+        self.addaperture_btn.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus16.png'))
         self.addaperture_btn.setToolTip(
             _("Add a new aperture to the aperture list.")
         )
@@ -8432,7 +8440,10 @@ class AppGerberEditorUI:
         # self.delaperture_btn.setSizePolicy(
         #     QtWidgets.QSizePolicy.Policy.Minimum, QtWidgets.QSizePolicy.Policy.Expanding)
 
-        self.delaperture_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/trash32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('trash', 32) if callable(get_icon) else None
+        self.delaperture_btn.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/trash32.png'))
         self.delaperture_btn.setToolTip(
             _("Delete a aperture in the aperture list")
         )
@@ -8810,7 +8821,10 @@ class AppGerberEditorUI:
 
         # Buttons
         self.scale_button = FCButton(_("Scale"))
-        self.scale_button.setIcon(QtGui.QIcon(self.app.resource_location + '/scale32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('scale', 32) if callable(get_icon) else None
+        self.scale_button.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/scale32.png'))
         scale_grid.addWidget(self.scale_button, 4, 0, 1, 2)
 
         # #############################################################################################################
@@ -8871,21 +8885,30 @@ class AppGerberEditorUI:
         mark_grid.addLayout(hlay_ma, 4, 0, 1, 2)
 
         self.ma_threshold_button = FCButton(_("Mark"))
-        self.ma_threshold_button.setIcon(QtGui.QIcon(self.app.resource_location + '/markarea32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('markarea', 32) if callable(get_icon) else None
+        self.ma_threshold_button.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/markarea32.png'))
         self.ma_threshold_button.setToolTip(
             _("Mark the polygons that fit within limits.")
         )
         hlay_ma.addWidget(self.ma_threshold_button)
 
         self.ma_delete_button = FCButton(_("Delete"))
-        self.ma_delete_button.setIcon(QtGui.QIcon(self.app.resource_location + '/trash32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('trash', 32) if callable(get_icon) else None
+        self.ma_delete_button.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/trash32.png'))
         self.ma_delete_button.setToolTip(
             _("Delete all the marked polygons.")
         )
         hlay_ma.addWidget(self.ma_delete_button)
 
         self.ma_clear_button = FCButton(_("Clear"))
-        self.ma_clear_button.setIcon(QtGui.QIcon(self.app.resource_location + '/clean32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('clean', 32) if callable(get_icon) else None
+        self.ma_clear_button.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/clean32.png'))
         self.ma_clear_button.setToolTip(
             _("Clear all the markings.")
         )
@@ -8896,7 +8919,10 @@ class AppGerberEditorUI:
 
         # Editor
         self.exit_editor_button = FCButton(_('Exit Editor'), bold=True)
-        self.exit_editor_button.setIcon(QtGui.QIcon(self.app.resource_location + '/power16.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('power', 16) if callable(get_icon) else None
+        self.exit_editor_button.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/power16.png'))
         self.exit_editor_button.setToolTip(
             _("Exit from Editor.")
         )

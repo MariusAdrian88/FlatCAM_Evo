@@ -196,10 +196,16 @@ class RectangleEditorTool(AppToolEditor):
             # remove selections when adding a new rectangle
             self.draw_app.selected = []
             self.ui.add_button.set_value(_("Add"))
-            self.ui.add_button.setIcon(QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+            get_icon = getattr(self.app, 'get_icon', None)
+            _ic = get_icon('plus', 16) if callable(get_icon) else None
+            self.ui.add_button.setIcon(
+                _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus16.png'))
         else:
             self.ui.add_button.set_value(_("Apply"))
-            self.ui.add_button.setIcon(QtGui.QIcon(self.app.resource_location + '/apply32.png'))
+            get_icon = getattr(self.app, 'get_icon', None)
+            _ic = get_icon('apply', 32) if callable(get_icon) else None
+            self.ui.add_button.setIcon(
+                _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/apply32.png'))
 
     @property
     def length(self):
@@ -351,7 +357,10 @@ class RectangleEditorUI:
 
         # Buttons
         self.add_button = FCButton(_("Add"))
-        self.add_button.setIcon(QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('plus', 16) if callable(get_icon) else None
+        self.add_button.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus16.png'))
         grid0.addWidget(self.add_button, 18, 0, 1, 2)
 
         GLay.set_common_column_size([grid0, pos_grid, cor_grid, size_grid], 0)

@@ -113,7 +113,10 @@ class AppUIActions(QtCore.QObject):
                 self.resize(600, 200)
 
                 logo = FCLabel()
-                logo.setPixmap(QtGui.QPixmap(self.app.resource_location + '/app256.png'))
+                get_icon = getattr(self.app, 'get_icon', None)
+                icon = get_icon('app', 256) if callable(get_icon) else None
+                icon = icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app256.png')
+                logo.setPixmap(icon.pixmap(256, 256))
 
                 title_text = _("PCB Manufacturing files Viewer/Editor with Plugins")
                 development_label = _("Development")
@@ -336,7 +339,10 @@ class AppUIActions(QtCore.QObject):
                 self.resize(750, 375)
 
                 logo = FCLabel()
-                logo.setPixmap(QtGui.QPixmap(self.app.resource_location + '/contribute256.png'))
+                get_icon = getattr(self.app, 'get_icon', None)
+                icon = get_icon('contribute', 256) if callable(get_icon) else None
+                icon = icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/contribute256.png')
+                logo.setPixmap(icon.pixmap(256, 256))
 
                 content = FCLabel(
                     "%s<br>"
@@ -495,7 +501,9 @@ class AppUIActions(QtCore.QObject):
             title, weblink = bookmark
             act = QtGui.QAction(parent=self.ui.menuhelp_bookmarks)
             act.setText(title)
-            act.setIcon(QtGui.QIcon(self.app.resource_location + '/link16.png'))
+            get_icon = getattr(self.app, 'get_icon', None)
+            _ic = get_icon('link', 16) if callable(get_icon) else None
+            act.setIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/link16.png'))
 
             if title == _('Backup Site') and weblink == "":
                 act.triggered.connect(self.on_backup_site)
@@ -551,11 +559,16 @@ class AppUIActions(QtCore.QObject):
                 "If you can't get any informations about the application\n"
                 "use the YouTube channel link from the Help menu.")
         msgbox.setWindowTitle(title)  # taskbar still shows it
-        msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('app', 128) if callable(get_icon) else None
+        msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app128.png'))
         msgbox.setText('<b>%s</b>\n\n' % title)
         msgbox.setInformativeText(txt)
 
-        msgbox.setIconPixmap(QtGui.QPixmap(self.app.resource_location + '/globe16.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _globe = get_icon('globe', 16) if callable(get_icon) else None
+        _globe = _globe if isinstance(_globe, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/globe16.png')
+        msgbox.setIconPixmap(_globe.pixmap(16, 16))
 
         bt_yes = msgbox.addButton(_('Close'), QtWidgets.QMessageBox.ButtonRole.YesRole)
 
@@ -664,7 +677,9 @@ class AppUIActions(QtCore.QObject):
                     tool_add_popup = FCInputSpinner(title='%s...' % _("New Tool"),
                                                     text='%s:' % _('Enter a Tool Diameter'),
                                                     min=0.0000, max=100.0000, decimals=self.app.decimals, step=0.1)
-                    tool_add_popup.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/letter_t_32.png'))
+                    get_icon = getattr(self.app, 'get_icon', None)
+                    _ic = get_icon('letter_t_', 32) if callable(get_icon) else None
+                    tool_add_popup.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/letter_t_32.png'))
                     tool_add_popup.wdg.selectAll()
 
                     val, ok = tool_add_popup.get_value()
@@ -685,7 +700,9 @@ class AppUIActions(QtCore.QObject):
                     txt = _("Adding Tool works only when Advanced is checked.\n"
                             "Go to Preferences -> General - Show Advanced Options.")
                     msgbox.setWindowTitle(title)  # taskbar still shows it
-                    msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
+                    get_icon = getattr(self.app, 'get_icon', None)
+                    _ic = get_icon('app', 128) if callable(get_icon) else None
+                    msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app128.png'))
                     msgbox.setText('<b>%s</b>' % title)
                     msgbox.setInformativeText(txt)
                     msgbox.setIconPixmap(QtGui.QPixmap(self.app.resource_location + '/warning.png'))
@@ -1274,10 +1291,15 @@ class AppUIActions(QtCore.QObject):
             action.triggered.connect(self.set_grid)
 
         self.ui.cmenu_gridmenu.addSeparator()
-        grid_add = self.ui.cmenu_gridmenu.addAction(QtGui.QIcon(self.app.resource_location + '/plus32.png'),
-                                                    _("Add"))
-        grid_delete = self.ui.cmenu_gridmenu.addAction(QtGui.QIcon(self.app.resource_location + '/delete32.png'),
-                                                       _("Delete"))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('plus', 32) if callable(get_icon) else None
+        grid_add = self.ui.cmenu_gridmenu.addAction(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus32.png'),
+            _("Add"))
+        _ic = get_icon('delete', 32) if callable(get_icon) else None
+        grid_delete = self.ui.cmenu_gridmenu.addAction(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/delete32.png'),
+            _("Delete"))
         grid_add.triggered.connect(self.on_grid_add)
         grid_delete.triggered.connect(self.on_grid_delete)
         grid_toggle.triggered.connect(lambda: self.ui.grid_snap_btn.trigger())
@@ -1297,7 +1319,9 @@ class AppUIActions(QtCore.QObject):
                                               text=_('Enter a Grid Value:'),
                                               min=0.0000, max=99.9999, decimals=self.app.decimals,
                                               parent=self.ui)
-        grid_add_popup.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/plus32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('plus', 32) if callable(get_icon) else None
+        grid_add_popup.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus32.png'))
 
         val, ok = grid_add_popup.get_value()
         if ok:
@@ -1327,7 +1351,9 @@ class AppUIActions(QtCore.QObject):
                                               text='Enter a Grid Value:',
                                               min=0.0000, max=99.9999, decimals=self.app.decimals,
                                               parent=self.ui)
-        grid_del_popup.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/delete32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('delete', 32) if callable(get_icon) else None
+        grid_del_popup.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/delete32.png'))
 
         val, ok = grid_del_popup.get_value()
         if ok:

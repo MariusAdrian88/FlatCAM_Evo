@@ -25,11 +25,14 @@ class PrintPreview(QtWidgets.QWidget):
         layout.addWidget(self.toolbar)
         layout.addWidget(self.preview)
 
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('zoom-fit-width-', 32) if callable(get_icon) else None
         self.width_action = self.toolbar.addAction(
-            QtGui.QIcon(":/qt-project.org/dialogs/qprintpreviewdialog/images/zoom-fit-width-32.png"),
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(":/qt-project.org/dialogs/qprintpreviewdialog/images/zoom-fit-width-32.png"),
             _("Fit Width"), self.preview.fitToWidth)
+        _ic = get_icon('zoom-fit-page-', 32) if callable(get_icon) else None
         self.page_action = self.toolbar.addAction(
-            QtGui.QIcon(":/qt-project.org/dialogs/qprintpreviewdialog/images/zoom-fit-page-32.png"),
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(":/qt-project.org/dialogs/qprintpreviewdialog/images/zoom-fit-page-32.png"),
             _("Fit Page"), self.preview.fitInView)
         self.width_action.setCheckable(True)
         self.page_action.setCheckable(True)
@@ -65,13 +68,15 @@ class PrintPreview(QtWidgets.QWidget):
         self.view.activated.connect(self.change_view)
         self.toolbar.addWidget(self.view)
         self.toolbar.addSeparator()
+        _ic = get_icon('page-setup-', 32) if callable(get_icon) else None
         self.toolbar.addAction(
-            QtGui.QIcon(":/qt-project.org/dialogs/qprintpreviewdialog/images/page-setup-32.png"),
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(":/qt-project.org/dialogs/qprintpreviewdialog/images/page-setup-32.png"),
             _("Page Setup"), lambda: self.configure(setup_page))
         if sys.platform == 'darwin':
             self.toolbar.addAction(_("Margins"), lambda: self.configure(edit_margins))
+        _ic = get_icon('printer-', 32) if callable(get_icon) else None
         self.toolbar.addAction(
-            QtGui.QIcon(":/qt-project.org/dialogs/qprintpreviewdialog/images/printer-32.png"),
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(":/qt-project.org/dialogs/qprintpreviewdialog/images/printer-32.png"),
             _("Print"), lambda: self.print_requested.emit())
         self.preview.previewChanged.connect(self.update_controls)
         for keys, factor in (("Ctrl++", 1.1), ("Ctrl+=", 1.1), ("Ctrl+-", 1 / 1.1)):

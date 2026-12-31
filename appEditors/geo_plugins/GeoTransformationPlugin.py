@@ -501,7 +501,10 @@ class TransformEditorTool(AppToolEditor):
                                        min=-10000.0000, max=10000.0000, decimals=self.decimals,
                                        init_val=float(app_option(self.app, 'tools_transform_offset_x')),
                                        parent=self.app.ui)
-        val_box.set_icon(QtGui.QIcon(self.app.resource_location + '/offsetx32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('offsetx', 32) if callable(get_icon) else None
+        val_box.set_icon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/offsetx32.png'))
 
         val, ok = val_box.get_value()
         if ok:
@@ -518,7 +521,10 @@ class TransformEditorTool(AppToolEditor):
                                        min=-10000.0000, max=10000.0000, decimals=self.decimals,
                                        init_val=float(app_option(self.app, 'tools_transform_offset_y')),
                                        parent=self.app.ui)
-        val_box.set_icon(QtGui.QIcon(self.app.resource_location + '/offsety32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('offsety', 32) if callable(get_icon) else None
+        val_box.set_icon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/offsety32.png'))
 
         val, ok = val_box.get_value()
         if ok:

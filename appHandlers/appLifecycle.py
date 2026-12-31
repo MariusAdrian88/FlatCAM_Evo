@@ -384,7 +384,9 @@ class AppLifecycle(QtCore.QObject):
             txt = _("There are files/objects modified.\n"
                     "Do you want to Save the project?")
             msgbox.setWindowTitle(title)  # taskbar still shows it
-            msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
+            get_icon = getattr(self.app, 'get_icon', None)
+            _ic = get_icon('app', 128) if callable(get_icon) else None
+            msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app128.png'))
             msgbox.setText('<b>%s</b>' % title)
             msgbox.setInformativeText(txt)
             msgbox.setIconPixmap(QtGui.QPixmap(self.app.resource_location + '/save_as.png'))

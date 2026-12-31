@@ -712,9 +712,11 @@ class AppObjectOps(QtCore.QObject):
             else:
                 dia_box_location = None
 
+            get_icon = getattr(self.app, 'get_icon', None)
+            _ic = get_icon('jump_to', 32) if callable(get_icon) else None
             dia_box = DialogBoxRadio(title=_("Jump to ..."),
                                      label=_("Enter the coordinates in format X,Y:"),
-                                     icon=QtGui.QIcon(self.app.resource_location + '/jump_to32.png'),
+                                     icon=_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/jump_to32.png'),
                                      initial_text=dia_box_location,
                                      reference=app_option(self, 'global_jump_ref', 'abs'),
                                      parent=self.ui)
@@ -794,8 +796,10 @@ class AppObjectOps(QtCore.QObject):
             {"label": _("B Right"), "value": "br"},
             {"label": _("Center"), "value": "c"}
         ]
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('locate', 16) if callable(get_icon) else None
         dia_box = DialogBoxChoice(title=_("Locate ..."),
-                                  icon=QtGui.QIcon(self.app.resource_location + '/locate16.png'),
+                                  icon=_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/locate16.png'),
                                   choices=choices,
                                   default_choice=app_option(self, 'global_locate_pt', 'bl'),
                                   parent=self.ui)
@@ -1127,10 +1131,15 @@ class AppObjectOps(QtCore.QObject):
                 txt = _("Are you sure you want to permanently delete\n"
                         "the selected objects?")
                 msgbox.setWindowTitle(title)
-                msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
+                get_icon = getattr(self.app, 'get_icon', None)
+                _ic = get_icon('app', 128) if callable(get_icon) else None
+                msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app128.png'))
                 msgbox.setText('<b>%s</b>' % title)
                 msgbox.setInformativeText(txt)
-                msgbox.setIconPixmap(QtGui.QPixmap(self.app.resource_location + '/deleteshape32.png'))
+                get_icon = getattr(self.app, 'get_icon', None)
+                _ds_icon = get_icon('deleteshape', 32) if callable(get_icon) else None
+                _ds_icon = _ds_icon if isinstance(_ds_icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/deleteshape32.png')
+                msgbox.setIconPixmap(_ds_icon.pixmap(32, 32))
 
                 bt_ok = msgbox.addButton(_('Ok'), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
                 msgbox.addButton(_('Cancel'), QtWidgets.QMessageBox.ButtonRole.RejectRole)

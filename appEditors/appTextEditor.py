@@ -135,13 +135,19 @@ class AppTextEditor(QtWidgets.QWidget):
 
         # Print PREVIEW
         self.buttonPreview = QtWidgets.QToolButton()
-        self.buttonPreview.setIcon(QtGui.QIcon(self.app.resource_location + '/preview32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('preview', 32) if callable(get_icon) else None
+        self.buttonPreview.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/preview32.png'))
         self.buttonPreview.setToolTip(_("Open a OS standard Preview Print window."))
         control_lay.addWidget(self.buttonPreview)
 
         # PRINT
         self.buttonPrint = QtWidgets.QToolButton()
-        self.buttonPrint.setIcon(QtGui.QIcon(self.app.resource_location + '/printer32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('printer', 32) if callable(get_icon) else None
+        self.buttonPrint.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/printer32.png'))
         self.buttonPrint.setToolTip(_("Open a OS standard Print window."))
         control_lay.addWidget(self.buttonPrint)
 
@@ -155,7 +161,10 @@ class AppTextEditor(QtWidgets.QWidget):
 
         # FIND
         self.button_find_toggle = QtWidgets.QToolButton()
-        self.button_find_toggle.setIcon(QtGui.QIcon(self.app.resource_location + '/find32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('find', 32) if callable(get_icon) else None
+        self.button_find_toggle.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/find32.png'))
         self.button_find_toggle.setToolTip(_("Find and replace") + ' (Ctrl+F)')
         control_lay.addWidget(self.button_find_toggle)
 
