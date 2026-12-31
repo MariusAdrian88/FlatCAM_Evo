@@ -12,6 +12,7 @@ from appPlugins.Common.levelling_ui import build_probe_points_ui
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 
 fcTranslate.apply_language('strings')
@@ -115,7 +116,7 @@ class LevelUI:
 
         height_lay.addWidget(self.h_gcode_button)
         self.view_h_gcode_button = QtWidgets.QToolButton()
-        self.view_h_gcode_button.setIcon(QtGui.QIcon(self.app.resource_location + '/edit_file32.png'))
+        self.view_h_gcode_button.setIcon(icon_or_legacy(self.app, 'edit_file', 32, '/edit_file32.png'))
         # self.view_h_gcode_button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored,
         #                                        QtWidgets.QSizePolicy.Policy.Ignored)
         self.view_h_gcode_button.setToolTip(
@@ -139,7 +140,7 @@ class LevelUI:
 
         # ## Reset Tool
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(QtGui.QIcon(self.app.resource_location + '/reset32.png'))
+        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
         self.reset_button.setToolTip(
             _("Will reset the tool parameters.")
         )

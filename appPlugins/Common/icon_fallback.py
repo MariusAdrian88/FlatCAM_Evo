@@ -1,0 +1,23 @@
+"""App-level themed icon access for plugin call sites.
+
+Mirrors ``appMain._icon_or_legacy``: the guard is ``getattr(obj, 'get_icon', None)`` --
+call it when callable and the result is a ``QtGui.QIcon``, else fall back to the legacy
+raster path under ``resource_location``. Lightweight test doubles that bind App methods
+have no ``get_icon``, and icon names without an SVG keep their legacy raster (S5).
+"""
+
+from PyQt6 import QtGui
+
+
+def icon_or_legacy(app_obj, name, size, fallback_file):
+    """Return a themed QIcon for *name*, or the legacy raster icon.
+
+    *fallback_file* is the legacy raster path suffix under ``resource_location``,
+    e.g. ``'/plus16.png'``.
+    """
+    get_icon = getattr(app_obj, 'get_icon', None)
+    if callable(get_icon):
+        icon = get_icon(name, size)
+        if isinstance(icon, QtGui.QIcon):
+            return icon
+    return QtGui.QIcon((getattr(app_obj, 'resource_location', '') or '') + fallback_file)

@@ -5,6 +5,7 @@ from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCC
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -204,7 +205,7 @@ class FidoUI:
         grid_sel.addWidget(self.big_cursor_cb, 2, 0, 1, 2)
         GLay.set_common_column_size([grid_sel, param_grid, param_grid], 0)
         self.add_cfid_button = FCButton(_("Add Fiducial"), bold=True)
-        self.add_cfid_button.setIcon(QtGui.QIcon(self.app.resource_location + '/fiducials_32.png'))
+        self.add_cfid_button.setIcon(icon_or_legacy(self.app, 'fiducials_', 32, '/fiducials_32.png'))
         self.add_cfid_button.setToolTip(_("Will add a polygon on the copper layer to serve as fiducial."))
         self.tools_box.addWidget(self.add_cfid_button)
         self.add_sm_opening_button = FCButton(_("Add Soldermask Opening"), bold=True)
@@ -217,7 +218,7 @@ class FidoUI:
         self.tools_box.addWidget(self.add_sm_opening_button)
         self.layout.addStretch(1)
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(QtGui.QIcon(self.app.resource_location + '/reset32.png'))
+        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
         self.reset_button.setToolTip(_("Will reset the tool parameters."))
         self.layout.addWidget(self.reset_button)
 

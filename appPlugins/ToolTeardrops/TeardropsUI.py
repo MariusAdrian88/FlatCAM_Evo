@@ -5,6 +5,7 @@ from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCC
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -171,7 +172,7 @@ class TeardropsUI:
         drill_row.addWidget(self.exc_combo, 1)
         self.exc_none_button = QtWidgets.QToolButton()
         self.exc_none_button.setAutoRaise(True)
-        self.exc_none_button.setIcon(QtGui.QIcon(self.app.resource_location + '/teardrop_delete64.png'))
+        self.exc_none_button.setIcon(icon_or_legacy(self.app, 'teardrop_delete', 64, '/teardrop_delete64.png'))
         self.exc_none_button.setIconSize(QtCore.QSize(16, 16))
         self.exc_none_button.setFixedSize(24, 24)
         self.exc_none_button.setToolTip(_("Clear Excellon selection"))
@@ -258,16 +259,16 @@ class TeardropsUI:
         self.results_label.setWordWrap(True)
         self.tools_box.addWidget(self.results_label)
         self.apply_button = FCButton(_("Apply"), bold=True)
-        self.apply_button.setIcon(QtGui.QIcon(self.app.resource_location + '/teardrop64.png'))
+        self.apply_button.setIcon(icon_or_legacy(self.app, 'teardrop', 64, '/teardrop64.png'))
         self.apply_button.setToolTip(_("Generate teardrops for the selected Gerber object."))
         self.tools_box.addWidget(self.apply_button)
         self.clear_button = FCButton(_("Clear"))
-        self.clear_button.setIcon(QtGui.QIcon(self.app.resource_location + '/clean32.png'))
+        self.clear_button.setIcon(icon_or_legacy(self.app, 'clean', 32, '/clean32.png'))
         self.clear_button.setToolTip(_("Clear the generated teardrop preview."))
         self.tools_box.addWidget(self.clear_button)
         layout.addStretch(1)
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(QtGui.QIcon(self.app.resource_location + '/reset32.png'))
+        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
         self.reset_button.setToolTip(_("Will reset the tool parameters."))
         layout.addWidget(self.reset_button)
         self.reset_button.clicked.connect(self.reset)

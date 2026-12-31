@@ -38,6 +38,7 @@ from appPlugins.ToolMilling import MillingGen
 from appCommon.machine_profile.facts import active_profile_of, job_provenance, permanent_areas, resolve_job_facts
 from appCommon.SourceProvenance import source_options
 from appCommon.tool_diameter import table_diameter, same_tool_diameter, same_tool_properties
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -719,13 +720,13 @@ class ToolMilling(Geometry, AppTool):
         self.ui.tools_table_mill_geo.setupContextMenu()
         self.ui.tools_table_mill_geo.addContextMenu(
             _("Pick from DB"), self.on_tool_add_from_db_clicked,
-            icon=QtGui.QIcon(self.app.resource_location + "/plus16.png"))
+            icon=icon_or_legacy(self.app, 'plus', 16, '/plus16.png'))
         self.ui.tools_table_mill_geo.addContextMenu(
             _("Copy"), self.on_tool_copy,
-            icon=QtGui.QIcon(self.app.resource_location + "/copy16.png"))
+            icon=icon_or_legacy(self.app, 'copy', 16, '/copy16.png'))
         self.ui.tools_table_mill_geo.addContextMenu(
             _("Delete"), lambda: self.on_tool_delete(all_tools=None),
-            icon=QtGui.QIcon(self.app.resource_location + "/trash16.png"))
+            icon=icon_or_legacy(self.app, 'trash', 16, '/trash16.png'))
 
         # #############################################################################################################
         # ############################## EXCLUSION TABLE context menu #################################################
@@ -733,10 +734,10 @@ class ToolMilling(Geometry, AppTool):
         self.ui.exclusion_table.setupContextMenu()
         self.ui.exclusion_table.addContextMenu(
             '%s %s' % (_("Copy"), _("coords")), self.on_copy_exclusion_area_coords,
-            icon=QtGui.QIcon(self.app.resource_location + "/copy16.png")
+            icon=icon_or_legacy(self.app, 'copy', 16, '/copy16.png')
         )
         self.ui.exclusion_table.addContextMenu(
-            _("Delete"), self.on_delete_sel_areas, icon=QtGui.QIcon(self.app.resource_location + "/trash16.png")
+            _("Delete"), self.on_delete_sel_areas, icon=icon_or_legacy(self.app, 'trash', 16, '/trash16.png')
         )
 
     def unset_context_menu(self):

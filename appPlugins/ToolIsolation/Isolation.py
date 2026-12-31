@@ -45,6 +45,7 @@ from appPlugins.ToolIsolation.IsolationUI import IsoUI
 from appPlugins.ToolIsolation import IsolationGen
 from appPlugins.ToolIsolation.IsolationGen import tools_for_run
 from appPlugins.ToolIsolation.IsolationJob import IsolationJob, pad_report_message
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -274,17 +275,17 @@ class ToolIsolation(Geometry, AppTool):
         self.ui.tools_table.addContextMenu(
             _("Search and Add"),
             self.on_add_tool_by_key,
-            icon=QtGui.QIcon(self.app.resource_location + "/plus16.png")
+            icon=icon_or_legacy(self.app, 'plus', 16, '/plus16.png')
         )
         self.ui.tools_table.addContextMenu(
             _("Pick from DB"),
             self.on_tool_add_from_db_clicked,
-            icon=QtGui.QIcon(self.app.resource_location + "/search_db32.png")
+            icon=icon_or_legacy(self.app, 'search_db', 32, '/search_db32.png')
         )
         self.ui.tools_table.addContextMenu(
             _("Delete"),
             lambda: self.on_tool_delete(rows_to_delete=None, all_tools=None),
-            icon=QtGui.QIcon(self.app.resource_location + "/trash16.png")
+            icon=icon_or_legacy(self.app, 'trash', 16, '/trash16.png')
         )
 
     def connect_signals_at_init(self):
@@ -1383,7 +1384,7 @@ class ToolIsolation(Geometry, AppTool):
         # tool_add_popup = FCInputDialog(title='%s...' % _("New Tool"),
         #                                text='%s:' % _('Enter a Tool Diameter'),
         #                                min=0.0001, max=10000.0000, decimals=self.decimals)
-        btn_icon = QtGui.QIcon(self.app.resource_location + '/open_excellon32.png')
+        btn_icon = icon_or_legacy(self.app, 'open_excellon', 32, '/open_excellon32.png')
 
         tool_add_popup = FCInputDialogSpinnerButton(title='%s...' % _("New Tool"),
                                                     text='%s:' % _('Enter a Tool Diameter'),
@@ -1391,7 +1392,7 @@ class ToolIsolation(Geometry, AppTool):
                                                     button_icon=btn_icon,
                                                     callback=self.on_find_optimal_tooldia,
                                                     parent=self.app.ui)
-        tool_add_popup.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/letter_t_32.png'))
+        tool_add_popup.setWindowIcon(icon_or_legacy(self.app, 'letter_t_', 32, '/letter_t_32.png'))
 
         def find_optimal(valor):
             tool_add_popup.set_value(float(valor))

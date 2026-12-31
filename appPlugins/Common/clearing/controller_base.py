@@ -44,6 +44,7 @@ from camlib import app_option, deepcopy_keep_geometry
 from appPlugins.Common.clearing.params import clearing_diameter, duplicate_row, project_tool_data
 from appPlugins.Common.clearing.selection import AreaSelector
 from appPlugins.Common.clearing.zones import ZonePanel
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -269,15 +270,15 @@ class ClearingToolBase(AppTool):
     def init_context_menu(self):
         self.ui.tools_table.setupContextMenu()
         self.ui.tools_table.addContextMenu(
-            _("Add"), self.on_add_tool_by_key, icon=QtGui.QIcon(self.app.resource_location + "/plus16.png")
+            _("Add"), self.on_add_tool_by_key, icon=icon_or_legacy(self.app, 'plus', 16, '/plus16.png')
         )
         self.ui.tools_table.addContextMenu(
             _("Add from DB"), self.on_tool_add_from_db_clicked,
-            icon=QtGui.QIcon(self.app.resource_location + "/plus16.png")
+            icon=icon_or_legacy(self.app, 'plus', 16, '/plus16.png')
         )
         self.ui.tools_table.addContextMenu(
             _("Delete"), lambda: self.on_tool_delete(rows_to_delete=None, all_tools=None),
-            icon=QtGui.QIcon(self.app.resource_location + "/delete32.png")
+            icon=icon_or_legacy(self.app, 'delete', 32, '/delete32.png')
         )
 
     # ------------------------------------------------------------------------------------------------------------

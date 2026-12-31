@@ -5,6 +5,7 @@ from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCC
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -238,19 +239,19 @@ class PunchUI:
         self.sel_all_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/select_all.png'))
         self.sel_all_btn.setToolTip(_("Select all available."))
         self.clear_all_btn = FCButton(_("Deselect All"))
-        self.clear_all_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/deselect_all32.png'))
+        self.clear_all_btn.setIcon(icon_or_legacy(self.app, 'deselect_all', 32, '/deselect_all32.png'))
         self.clear_all_btn.setToolTip(_("Clear the selection."))
         sel_hlay.addWidget(self.sel_all_btn)
         sel_hlay.addWidget(self.clear_all_btn)
         grid2.addLayout(sel_hlay, 2, 0, 1, 2)
         self.punch_object_button = FCButton(_("Punch Gerber"), bold=True)
-        self.punch_object_button.setIcon(QtGui.QIcon(self.app.resource_location + '/punch32.png'))
+        self.punch_object_button.setIcon(icon_or_legacy(self.app, 'punch', 32, '/punch32.png'))
         self.punch_object_button.setToolTip(
             _("Create a new Gerber object with holes punched in the selected pads."))
         self.tools_box.addWidget(self.punch_object_button)
         self.layout.addStretch(1)
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(QtGui.QIcon(self.app.resource_location + '/reset32.png'))
+        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
         self.reset_button.setToolTip(_("Will reset the tool parameters."))
         self.layout.addWidget(self.reset_button)
         self.circular_ring_entry.setEnabled(False)

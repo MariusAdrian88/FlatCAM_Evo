@@ -17,6 +17,7 @@ from appGUI.GUIElements import (
     FCDoubleSpinner,
     FCInputDoubleSpinner,
 )
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 
 from copy import deepcopy
@@ -531,7 +532,7 @@ class ToolPaint(Geometry, ClearingToolBase):
                                               text='%s:' % _('Enter a Tool Diameter'),
                                               min=0.0000, max=99.9999, decimals=self.decimals,
                                               parent=self.app.ui)
-        tool_add_popup.set_icon(QtGui.QIcon(self.app.resource_location + '/letter_t_32.png'))
+        tool_add_popup.set_icon(icon_or_legacy(self.app, 'letter_t_', 32, '/letter_t_32.png'))
 
         val, ok = tool_add_popup.get_value()
         if ok:

@@ -11,6 +11,7 @@ from .PDFViewerUI import PDFViewerUI
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -230,7 +231,7 @@ class PDFViewer(QtCore.QObject):
         menu = QtWidgets.QMenu(tab)
         menu.addAction(QtGui.QIcon(self.app.resource_location + '/save_as.png'),
                        _('Save...'), lambda: self.save(tab))
-        menu.addAction(QtGui.QIcon(self.app.resource_location + '/printer32.png'),
+        menu.addAction(icon_or_legacy(self.app, 'printer', 32, '/printer32.png'),
                        _('Print...'), lambda: self.print_document(tab))
         menu.exec(tab.view.viewport().mapToGlobal(position))
 

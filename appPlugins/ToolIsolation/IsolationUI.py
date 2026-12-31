@@ -14,6 +14,7 @@ from appPlugins.Common.clearing import ui_sections
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -185,7 +186,7 @@ class IsoUI:
         # Find Optimal Tooldia
         self.find_optimal_button = QtWidgets.QToolButton()
         self.find_optimal_button.setText(_('Optimal'))
-        self.find_optimal_button.setIcon(QtGui.QIcon(self.app.resource_location + '/open_excellon32.png'))
+        self.find_optimal_button.setIcon(icon_or_legacy(self.app, 'open_excellon', 32, '/open_excellon32.png'))
         self.find_optimal_button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.find_optimal_button.setToolTip(
             _("Find a tool diameter that is guaranteed\n"
@@ -202,7 +203,7 @@ class IsoUI:
         new_tool_grid.addLayout(button_grid, 6, 0, 1, 3)
 
         self.search_and_add_btn = FCButton(_('Search and Add'))
-        self.search_and_add_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+        self.search_and_add_btn.setIcon(icon_or_legacy(self.app, 'plus', 16, '/plus16.png'))
         self.search_and_add_btn.setToolTip(
             _("Add a new tool to the Tool Table\n"
               "with the diameter specified above.\n"
@@ -214,7 +215,7 @@ class IsoUI:
         button_grid.addWidget(self.search_and_add_btn, 0, 0)
 
         self.addtool_from_db_btn = FCButton(_('Pick from DB'))
-        self.addtool_from_db_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/search_db32.png'))
+        self.addtool_from_db_btn.setIcon(icon_or_legacy(self.app, 'search_db', 32, '/search_db32.png'))
         self.addtool_from_db_btn.setToolTip(
             _("Add a new tool to the Tool Table\n"
               "from the Tools Database.\n"
@@ -225,7 +226,7 @@ class IsoUI:
         button_grid.addWidget(self.addtool_from_db_btn, 1, 0)
 
         self.deltool_btn = FCButton()
-        self.deltool_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/trash16.png'))
+        self.deltool_btn.setIcon(icon_or_legacy(self.app, 'trash', 16, '/trash16.png'))
         self.deltool_btn.setToolTip(
             _("Delete a selection of tools in the Tool Table\n"
               "by first selecting a row in the Tool Table.")
@@ -443,7 +444,7 @@ class IsoUI:
         # Apply to All Parameters Button
         # ##############################################################################################################
         self.apply_param_to_all = FCButton(_("Apply parameters to all tools"))
-        self.apply_param_to_all.setIcon(QtGui.QIcon(self.app.resource_location + '/param_all32.png'))
+        self.apply_param_to_all.setIcon(icon_or_legacy(self.app, 'param_all', 32, '/param_all32.png'))
         self.apply_param_to_all.setToolTip(
             _("The parameters in the current form will be applied\n"
               "on all the tools from the Tool Table.")
@@ -628,7 +629,7 @@ class IsoUI:
             _("Select all available.")
         )
         self.clear_all_btn = FCButton(_("Deselect All"))
-        self.clear_all_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/deselect_all32.png'))
+        self.clear_all_btn.setIcon(icon_or_legacy(self.app, 'deselect_all', 32, '/deselect_all32.png'))
 
         self.clear_all_btn.setToolTip(
             _("Clear the selection.")
@@ -757,7 +758,7 @@ class IsoUI:
         self.tools_box.addLayout(gen_hlay)
 
         self.generate_iso_button = FCButton("%s" % _("Generate Geometry"), bold=True)
-        self.generate_iso_button.setIcon(QtGui.QIcon(self.app.resource_location + '/geometry32.png'))
+        self.generate_iso_button.setIcon(icon_or_legacy(self.app, 'geometry', 32, '/geometry32.png'))
         self.generate_iso_button.setToolTip(
             _("Create a Geometry object with toolpaths to cut \n"
               "isolation outside, inside or on both sides of the\n"
@@ -773,7 +774,7 @@ class IsoUI:
 
         # Milling Plugin shortcut
         self.milling_button = QtWidgets.QToolButton()
-        self.milling_button.setIcon(QtGui.QIcon(self.app.resource_location + '/milling_tool32.png'))
+        self.milling_button.setIcon(icon_or_legacy(self.app, 'milling_tool', 32, '/milling_tool32.png'))
         self.milling_button.setToolTip(
             _("Generate a CNCJob by milling a Geometry.")
         )
@@ -792,7 +793,7 @@ class IsoUI:
 
         # ## Reset Tool
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(QtGui.QIcon(self.app.resource_location + '/reset32.png'))
+        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
         self.reset_button.setToolTip(
             _("Will reset the tool parameters.")
         )
