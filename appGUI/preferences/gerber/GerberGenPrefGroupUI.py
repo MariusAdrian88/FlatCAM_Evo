@@ -1,5 +1,6 @@
 
 from PyQt6 import QtCore, QtGui, QtWidgets
+from appGUI.icon_fallback import icon_or_legacy
 
 from appGUI.GUIElements import FCCheckBox, FCSpinner, RadioSet, FCButton, FCSliderWithSpinner, FCLabel, \
     GLay, FCFrame, FCTable, FCColorEntry, OptionalInputSection
@@ -201,7 +202,7 @@ class GerberGenPrefGroupUI(OptionsGroupUI):
         # Layers color manager
         self.layers_button = FCButton()
         self.layers_button.setText('%s' % _('Color manager'))
-        self.layers_button.setIcon(QtGui.QIcon(self.app.resource_location + '/set_colors64.png'))
+        self.layers_button.setIcon(icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
         self.layers_button.setToolTip(
             _("Manage colors associated with Gerber objects.")
         )
@@ -210,7 +211,7 @@ class GerberGenPrefGroupUI(OptionsGroupUI):
         self.clear_colors_button = QtWidgets.QToolButton()
         # self.clear_colors_button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         # self.clear_colors_button.setText('%s' % _('Clear Colors'))
-        self.clear_colors_button.setIcon(QtGui.QIcon(self.app.resource_location + '/trash32.png'))
+        self.clear_colors_button.setIcon(icon_or_legacy(self.app, 'trash', 32, '/trash32.png'))
         self.clear_colors_button.setToolTip(
             _("Reset the colors associated with Gerber objects.")
         )
@@ -250,7 +251,7 @@ class GerberGenPrefGroupUI(OptionsGroupUI):
         self.line_color_label.setToolTip(
             _("Set the line color for plotted objects.")
         )
-        self.line_color_entry = FCColorEntry(icon=QtGui.QIcon(self.app.resource_location + '/set_colors64.png'))
+        self.line_color_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
 
         obj_grid.addWidget(self.line_color_label, 2, 0)
         obj_grid.addWidget(self.line_color_entry, 2, 1, 1, 2)
@@ -264,7 +265,7 @@ class GerberGenPrefGroupUI(OptionsGroupUI):
               "First 6 digits are the color and the last 2\n"
               "digits are for alpha (transparency) level.")
         )
-        self.fill_color_entry = FCColorEntry(icon=QtGui.QIcon(self.app.resource_location + '/set_colors64.png'))
+        self.fill_color_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
 
         obj_grid.addWidget(self.fill_color_label, 4, 0)
         obj_grid.addWidget(self.fill_color_entry, 4, 1, 1, 2)
@@ -368,7 +369,7 @@ class ColorsManager(QtWidgets.QDialog):
             _database_option(self.app, "gerber_color_list")
         )
 
-        self.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/set_colors64.png'))
+        self.setWindowIcon(icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
         self.setWindowTitle('%s' % _('Color manager'))
 
         self.layout = QtWidgets.QVBoxLayout(self)
@@ -404,7 +405,7 @@ class ColorsManager(QtWidgets.QDialog):
         # Add layer
         self.add_button = FCButton()
         self.add_button.setText('%s' % _("Add"))
-        self.add_button.setIcon(QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+        self.add_button.setIcon(icon_or_legacy(self.app, 'plus', 16, '/plus16.png'))
         self.add_button.setToolTip(
             _("Add a new layer.")
         )
@@ -412,7 +413,7 @@ class ColorsManager(QtWidgets.QDialog):
         # Delete layer
         self.delete_button = FCButton()
         self.delete_button.setText('%s' % _("Delete"))
-        self.delete_button.setIcon(QtGui.QIcon(self.app.resource_location + '/trash32.png'))
+        self.delete_button.setIcon(icon_or_legacy(self.app, 'trash', 32, '/trash32.png'))
         self.delete_button.setToolTip(
             _("Delete the last layers.")
         )
@@ -470,7 +471,7 @@ class ColorsManager(QtWidgets.QDialog):
             self.colors_table.setItem(row_no, 1, name_item)  # Name
 
             # ------------------------ Color Widget --------------------------------------------------------------------
-            color_item = FCColorEntry(icon=QtGui.QIcon(self.app.resource_location + '/set_colors64.png'))
+            color_item = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
             color_item.set_value(self.original_color_list[color][1])
             self.colors_table.setCellWidget(row_no, 2, color_item)
 

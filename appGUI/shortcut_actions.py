@@ -17,6 +17,7 @@ To add a shortcut: write its function and add a Shortcut(...) line to the list o
 """
 
 import webbrowser
+from appGUI.icon_fallback import icon_or_legacy
 
 from PyQt6 import QtGui, QtWidgets
 
@@ -864,7 +865,7 @@ def exc_add_tool(ui, key):
     ui.units = "MM"
     tool_add_popup = FCInputDoubleSpinner(title='%s ...' % _("New Tool"), text='%s:' % _('Enter a Tool Diameter'),
                                           min=0.0000, max=99.9999, decimals=ui.decimals)
-    tool_add_popup.set_icon(QtGui.QIcon(ui.app.resource_location + '/letter_t_32.png'))
+    tool_add_popup.set_icon(icon_or_legacy(ui.app, 'letter_t_', 32, '/letter_t_32.png'))
 
     val, ok = tool_add_popup.get_value()
     if ok:

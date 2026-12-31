@@ -11,6 +11,7 @@ attributes of the section forms of MainGUI (``ui.general_pref_form.general_app_g
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtCore import Qt, QSettings
+from appGUI.icon_fallback import icon_or_legacy
 
 from appGUI.GUIElements import FCMessageBox
 
@@ -523,13 +524,13 @@ class PreferencesWindow(QtWidgets.QWidget):
         self.more_menu.addSeparator()
 
         self.restore_defaults_action = self.more_menu.addAction(
-            QtGui.QIcon(res + '/restore32.png'), _("Restore Defaults"))
+            icon_or_legacy(self.app, 'restore', 32, '/restore32.png'), _("Restore Defaults"))
         self.restore_defaults_action.setToolTip(
             _("Restore the entire set of default values\n"
               "to the initial values loaded after first launch."))
         self.restore_defaults_action.triggered.connect(self.on_restore_defaults)
 
-        self.clear_gui_action = self.more_menu.addAction(QtGui.QIcon(res + '/trash32.png'), _("Clear GUI Settings"))
+        self.clear_gui_action = self.more_menu.addAction(icon_or_legacy(self.app, 'trash', 32, '/trash32.png'), _("Clear GUI Settings"))
         self.clear_gui_action.setToolTip(
             _("Clear the GUI settings for FlatCAM,\n"
               "such as: layout, gui state, style etc."))
@@ -544,7 +545,7 @@ class PreferencesWindow(QtWidgets.QWidget):
         self.cancel_button.setToolTip(_("Will not save the changes and will close the preferences window."))
         self.cancel_button.clicked.connect(self.manager.on_pref_close_button)
 
-        self.apply_button = QtWidgets.QPushButton(QtGui.QIcon(res + '/apply32.png'), _("Apply"))
+        self.apply_button = QtWidgets.QPushButton(icon_or_legacy(self.app, 'apply', 32, '/apply32.png'), _("Apply"))
         self.apply_button.setToolTip(_("Apply the current preferences without saving to a file."))
         self.apply_button.clicked.connect(lambda: self.manager.on_save_button(save_to_file=False))
 
@@ -972,8 +973,9 @@ class PreferencesWindow(QtWidgets.QWidget):
 
     def set_edited(self, edited):
         """Show on the Apply button that the form holds edits that are not applied."""
-        name = '/apply_red32.png' if edited else '/apply32.png'
-        self.apply_button.setIcon(QtGui.QIcon(self.app.resource_location + name))
+        self.apply_button.setIcon(icon_or_legacy(
+            self.app, 'apply_red' if edited else 'apply', 32,
+            '/apply_red32.png' if edited else '/apply32.png'))
 
     # ------------------------------------------------------------------------------------------------------------
     # open and close

@@ -1,5 +1,6 @@
 import builtins
 import gettext
+from appGUI.icon_fallback import icon_or_legacy
 
 from PyQt6 import QtGui
 
@@ -51,7 +52,7 @@ class ToolsMilledCheckPrefGroupUI(OptionsGroupUI):
         for checkbox in (self.shorts_cb, self.opens_cb, self.cuts_cb, self.necks_cb, self.slivers_cb):
             self.layout.addWidget(checkbox)
 
-        icon = QtGui.QIcon(app.resource_location + '/set_colors64.png')
+        icon = icon_or_legacy(app, 'set_colors', 64, '/set_colors64.png')
         self.marker_color_entry = FCColorEntry(icon=icon)
         self.highlight_color_entry = FCColorEntry(icon=icon)
         color_frame = FCFrame()

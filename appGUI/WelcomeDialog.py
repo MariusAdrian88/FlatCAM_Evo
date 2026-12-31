@@ -10,6 +10,7 @@ import appTranslation as fcTranslate
 from appCommon.RegisterFileKeywords import Extensions
 from appGUI.AboutContent import PROGRAMMERS, TRANSLATORS, REPOSITORY, WIKI, license_text, attributions_text
 from appGUI.GUIElements import add_case_variants
+from appGUI.icon_fallback import icon_or_legacy
 from appGUI.ImportDialog import KEY_ROLE, import_entries
 
 fcTranslate.apply_language('strings')
@@ -41,13 +42,12 @@ def welcome_entries(app):
                     _('Open a saved project or start an empty, untitled project.'),
                     icon_name='project', icon_size=16)
     geometry = [entry('geometry', _('Geometry'), '', _('Geometry object'),
-                      _('Start with a blank Geometry object in an untitled project.'), 'geometry16.png')]
+                      _('Start with a blank Geometry object in an untitled project.'),
+                      icon_name='geometry', icon_size=16)]
     for kind in ('dxf', 'svg'):
         vector = imports[kind + '_geometry']
         vector.update(key=kind, title=kind.upper(),
                       text=_('Import vector artwork as Geometry for machining, or as Gerber for PCB processing.'))
-        if kind == 'dxf':
-            vector['icon'] = app.resource_location + '/dxf64.png'
         geometry.append(vector)
     geometry.extend(imports[key] for key in ('hpgl2', 'image', 'pdf') if key in imports)
     pcb = [
@@ -55,13 +55,15 @@ def welcome_entries(app):
               '.gbr .ger .gtl .gbl .gts .gbs .gtp .gbp .gto .gbo .gm1 .gml .gm3 .gko .cmp .sol '
               '.stc .sts .plc .pls .crc .crs .tsm .bsm .ly2 .ly15 .dim .mil .grb .top .bot .smt '
               '.smb .sst .ssb .spt .spb .pho .gdo .art .gbd .outline .gdl .gme', _('Gerber object'),
-              _('Open PCB artwork, or create a blank Gerber object.'), 'flatcam_icon16.png'),
+              _('Open PCB artwork, or create a blank Gerber object.'),
+              icon_name='flatcam_icon', icon_size=16),
         entry('excellon', _('Excellon'), '.drl .txt .xln .drd .tap .exc .ncd .xnc', _('Excellon object'),
               _('Open drilling data, or create a blank Excellon object.'), icon_name='drill', icon_size=16),
-        dict(imports['odb'], title=_('ODB++'), icon=app.resource_location + '/odb64.png'),
+        dict(imports['odb'], title=_('ODB++'), icon_name='odb', icon_size=64),
         dict(imports['ipc2581'], title=_('IPC-2581')),
         entry('script', _('Script'), '.FlatScript .tcl', _('Script object'),
-              _('Open a script for editing without executing it, or create a blank script.'), 'script_new24.png'),
+              _('Open a script for editing without executing it, or create a blank script.'),
+              icon_name='script_new', icon_size=24),
         entry('document', _('Doc'), '.FlatDoc', _('Document object'),
               _('Open a FlatCAM Evo document, or create a blank document.'), 'notes16_1.png'),
     ]
@@ -849,7 +851,7 @@ class WelcomeDialog(QtWidgets.QDialog):
         # Use the application theme without inheriting the Welcome dialog's styling.
         menu = QtWidgets.QMenu()
         open_folder = menu.addAction(QtGui.QIcon(self.app.resource_location + '/folder32_bis.png'), _('Open folder'))
-        copy_link = menu.addAction(QtGui.QIcon(self.app.resource_location + '/copy.png'), _('Copy link'))
+        copy_link = menu.addAction(icon_or_legacy(self.app, 'copy', 32, '/copy.png'), _('Copy link'))
         action = menu.exec(self.recent_list.viewport().mapToGlobal(pos))
         if action == copy_link:
             QtWidgets.QApplication.clipboard().setText(folder)
