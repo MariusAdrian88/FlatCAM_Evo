@@ -29,6 +29,7 @@ from camlib import app_option, deepcopy_keep_geometry
 from appGUI.GUIElements import FCLabel, GLay, FCDoubleSpinner, FCTree, FCButton, FCFrame, FCCheckBox, FCEntry, \
     FCTextEdit, show_selected_rows
 from appGUI.VisPyVisuals import ShapeCollection
+from appGUI.icon_fallback import icon_or_legacy
 
 from appEditors.geo_plugins.GeoBufferPlugin import BufferSelectionTool
 from appEditors.geo_plugins.GeoPaintPlugin import PaintOptionsTool
@@ -5105,7 +5106,7 @@ class FCCircle(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location + '/aero_circle_geo.png'))
+        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_circle_geo', 49, '/aero_circle_geo.png').pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.draw_app.app.plotcanvas.view.camera.zoom_callback = self.draw_cursor_data
@@ -5376,7 +5377,7 @@ class FCArc(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location + '/aero_arc.png'))
+        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_arc', 49, '/aero_arc.png').pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.draw_app.app.inform.emit(_("Click on Center point ..."))
@@ -5626,7 +5627,7 @@ class FCRectangle(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location + '/aero.png'))
+        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero', 49, '/aero.png').pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.draw_app.app.plotcanvas.view.camera.zoom_callback = self.draw_cursor_data
@@ -5879,7 +5880,7 @@ class FCPolygon(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location + '/aero.png'))
+        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero', 49, '/aero.png').pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.draw_app.app.plotcanvas.view.camera.zoom_callback = self.draw_cursor_data
@@ -7303,7 +7304,7 @@ class FCText(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location + '/aero_text.png'))
+        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_text', 49, '/aero_text.png').pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.app = draw_app.app

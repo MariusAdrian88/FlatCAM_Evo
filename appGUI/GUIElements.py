@@ -5992,7 +5992,7 @@ class AppInfoBar(QtWidgets.QWidget):
 
         self.icon = FCLabel(parent=self)
         self.icon.setGeometry(0, 0, 12, 12)
-        self.pmap = QtGui.QPixmap(self.app.resource_location + '/graylight12.png')
+        self.pmap = icon_or_legacy(self.app, 'graylight12', 12, '/graylight12.png').pixmap(12, 12)
         self.icon.setPixmap(self.pmap)
 
         self.lock_pmaps = False
@@ -6003,11 +6003,11 @@ class AppInfoBar(QtWidgets.QWidget):
 
         layout.addWidget(self.icon)
 
-        self.red_pmap = QtGui.QPixmap(self.app.resource_location + '/redlight12.png')
-        self.green_pmap = QtGui.QPixmap(self.app.resource_location + '/greenlight12.png')
-        self.yellow_pamap = QtGui.QPixmap(self.app.resource_location + '/yellowlight12.png')
-        self.blue_pamap = QtGui.QPixmap(self.app.resource_location + '/bluelight12.png')
-        self.gray_pmap = QtGui.QPixmap(self.app.resource_location + '/graylight12.png')
+        self.red_pmap = icon_or_legacy(self.app, 'redlight12', 12, '/redlight12.png').pixmap(12, 12)
+        self.green_pmap = icon_or_legacy(self.app, 'greenlight12', 12, '/greenlight12.png').pixmap(12, 12)
+        self.yellow_pamap = icon_or_legacy(self.app, 'yellowlight12', 12, '/yellowlight12.png').pixmap(12, 12)
+        self.blue_pamap = icon_or_legacy(self.app, 'bluelight12', 12, '/bluelight12.png').pixmap(12, 12)
+        self.gray_pmap = icon_or_legacy(self.app, 'graylight12', 12, '/graylight12.png').pixmap(12, 12)
 
         self.text = FCLabel(parent=self)
         self.text.setText(_("Application started ..."))
@@ -6121,7 +6121,7 @@ class AppSystemTray(QtWidgets.QSystemTrayIcon):
         menu = QtWidgets.QMenu(parent)
 
         # Run Script
-        menu_runscript = QtGui.QAction(QtGui.QIcon(self.app.resource_location + '/script14.png'),
+        menu_runscript = QtGui.QAction(icon_or_legacy(self.app, 'script14', 14, '/script14.png'),
                                        '%s' % _('Run Script ...'), self)
         menu_runscript.setToolTip(
             _("Will run the opened Tcl Script thus\n"
@@ -6140,7 +6140,7 @@ class AppSystemTray(QtWidgets.QSystemTrayIcon):
 
         menu.addSeparator()
 
-        self.menu_open = menu.addMenu(QtGui.QIcon(self.app.resource_location + '/folder32_bis.png'), _('Open'))
+        self.menu_open = menu.addMenu(icon_or_legacy(self.app, 'folder32_bis', 32, '/folder32_bis.png'), _('Open'))
 
         # Open Project ...
         menu_openproject = QtGui.QAction(icon_or_legacy(self.app, 'folder', 16, '/folder16.png'),
@@ -6163,7 +6163,7 @@ class AppSystemTray(QtWidgets.QSystemTrayIcon):
         self.menu_open.addAction(menu_openexcellon)
 
         # Open G-Code ...
-        menu_opengcode = QtGui.QAction(QtGui.QIcon(self.app.resource_location + '/code.png'),
+        menu_opengcode = QtGui.QAction(icon_or_legacy(self.app, 'code', 26, '/code.png'),
                                        '%s ...' % _('Open G-Code'), self)
         self.menu_open.addAction(menu_opengcode)
 

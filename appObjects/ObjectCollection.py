@@ -26,6 +26,7 @@ from appObjects.GerberObject import GerberObject
 from appObjects.ObjectDispatch import dispatch_attr
 from appObjects.ProjectContext import unique_name
 from appObjects.ScriptObject import ScriptObject
+from appGUI.icon_fallback import icon_or_legacy
 
 import sys
 import json
@@ -524,9 +525,10 @@ class ObjectCollection(QtCore.QAbstractItemModel):
 
         # ## Icons for the list view
         self.icons = {}
-        for kind in ObjectCollection.icon_files:
-            self.icons[kind] = QtGui.QPixmap(
-                ObjectCollection.icon_files[kind].replace('assets/resources', self.app.resource_location))
+        for kind, legacy_path in ObjectCollection.icon_files.items():
+            legacy_name = legacy_path.rsplit('/', 1)[-1]
+            self.icons[kind] = icon_or_legacy(
+                self.app, legacy_name.rsplit('.', 1)[0], 16, '/' + legacy_name).pixmap(16, 16)
 
         # the eyes of the object rows: {kind: (open eye, barred eye)}
         self.eye_icons = {kind: (self.make_eye_icon(color, False), self.make_eye_icon(color, True))

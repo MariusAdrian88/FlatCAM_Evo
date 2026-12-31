@@ -22,6 +22,7 @@ from appGUI.GUIElements import (
     FCInputSpinner,
     VerticalScrollArea,
 )
+from appGUI.icon_fallback import icon_or_legacy
 from Bookmark import BookmarkManager
 from appDatabase import ToolsDB2
 from appCommon.Logging import flush_logging
@@ -698,7 +699,7 @@ class AppUIActions(QtCore.QObject):
                     msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
                     msgbox.setText('<b>%s</b>' % title)
                     msgbox.setInformativeText(txt)
-                    msgbox.setIconPixmap(QtGui.QPixmap(self.app.resource_location + '/warning.png'))
+                    msgbox.setIconPixmap(icon_or_legacy(self.app, 'warning', 48, '/warning.png').pixmap(48, 48))
 
                     bt_ok = msgbox.addButton(_('Ok'), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
 
@@ -1272,14 +1273,14 @@ class AppUIActions(QtCore.QObject):
             str(units), factory_grid_context_menu.get(str(units), [])
         ))
 
-        grid_toggle = self.ui.cmenu_gridmenu.addAction(QtGui.QIcon(self.app.resource_location + '/grid32_menu.png'),
+        grid_toggle = self.ui.cmenu_gridmenu.addAction(icon_or_legacy(self.app, 'grid32_menu', 32, '/grid32_menu.png'),
                                                        _("Grid On/Off"))
         grid_toggle.setCheckable(True)
         grid_toggle.setChecked(True) if self.grid_status() else grid_toggle.setChecked(False)
 
         self.ui.cmenu_gridmenu.addSeparator()
         for grid in sorted_list:
-            action = self.ui.cmenu_gridmenu.addAction(QtGui.QIcon(self.app.resource_location + '/grid32_menu.png'),
+            action = self.ui.cmenu_gridmenu.addAction(icon_or_legacy(self.app, 'grid32_menu', 32, '/grid32_menu.png'),
                                                       "%s" % str(grid))
             action.triggered.connect(self.set_grid)
 

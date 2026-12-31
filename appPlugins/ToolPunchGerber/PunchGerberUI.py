@@ -236,7 +236,7 @@ class PunchUI:
         grid2.addWidget(self.punch_type_radio, 0, 1)
         sel_hlay = QtWidgets.QHBoxLayout()
         self.sel_all_btn = FCButton(_("Select All"))
-        self.sel_all_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/select_all.png'))
+        self.sel_all_btn.setIcon(icon_or_legacy(self.app, 'select_all', 16, '/select_all.png'))
         self.sel_all_btn.setToolTip(_("Select all available."))
         self.clear_all_btn = FCButton(_("Deselect All"))
         self.clear_all_btn.setIcon(icon_or_legacy(self.app, 'deselect_all', 32, '/deselect_all32.png'))

@@ -160,17 +160,20 @@ def import_entries(app):
 
 
 def entry_icon(app, entry):
-    """The icon of an import entry: the themed icon of a named entry, the legacy raster of the rest.
+    """The icon of an import entry: the themed icon of a named entry, the theme-resolved
+    raster path of the rest.
 
     The named entries carry no path: their legacy fallback file follows the legacy naming
-    convention ``/<name><size>.png``. The board entries keep the ``import.png`` raster path
-    because no SVG covers it.
+    convention ``/<name><size>.png``. The board entries keep the ``import.png`` raster path;
+    the theme covers ``import``, so the path resolves through the theme with that raster as
+    the fallback under ``resource_location``.
     """
     icon_name = entry.get('icon_name')
     if icon_name is not None:
         size = entry.get('icon_size', 16)
         return icon_or_legacy(app, icon_name, size, '/%s%d.png' % (icon_name, size))
-    return QtGui.QIcon(entry['icon'])
+    base = entry['icon'].rsplit('/', 1)[-1]
+    return icon_or_legacy(app, base, 26, '/' + base)
 
 
 class ImportDialog(QtWidgets.QDialog):
@@ -183,7 +186,7 @@ class ImportDialog(QtWidgets.QDialog):
         super().__init__(parent)
         self.app = app
         self.setWindowTitle(_("Import"))
-        self.setWindowIcon(QtGui.QIcon(app.resource_location + '/import.png'))
+        self.setWindowIcon(icon_or_legacy(app, 'import', 26, '/import.png'))
         self.setMinimumSize(640, 400)
         self.resize(760, 460)
 

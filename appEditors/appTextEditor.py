@@ -7,6 +7,7 @@
 
 from PyQt6 import QtPrintSupport, QtWidgets, QtCore, QtGui
 from appGUI.GUIElements import FCFileSaveDialog, FCTextAreaExtended, FCButton
+from appGUI.icon_fallback import icon_or_legacy
 from camlib import app_option, factory_fallback
 
 from appEditors.text_editor.code_edit import CodeEdit
@@ -116,19 +117,19 @@ class AppTextEditor(QtWidgets.QWidget):
 
         # OPEN
         self.buttonOpen = QtWidgets.QToolButton()
-        self.buttonOpen.setIcon(QtGui.QIcon(self.app.resource_location + '/folder32_bis.png'))
+        self.buttonOpen.setIcon(icon_or_legacy(self.app, 'folder32_bis', 32, '/folder32_bis.png'))
         self.buttonOpen.setToolTip(_("Will open a text file in the editor."))
         control_lay.addWidget(self.buttonOpen)
 
         # SAVE
         self.buttonSave = QtWidgets.QToolButton()
-        self.buttonSave.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))
+        self.buttonSave.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
         self.buttonSave.setToolTip(_("Will save the text in the editor into a file."))
         control_lay.addWidget(self.buttonSave)
 
         # Update
         self.button_update_code = QtWidgets.QToolButton()
-        self.button_update_code.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))
+        self.button_update_code.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
         self.button_update_code.setToolTip(_("Save changes internally."))
         self.button_update_code.hide()
         control_lay.addWidget(self.button_update_code)
@@ -384,7 +385,7 @@ class AppTextEditor(QtWidgets.QWidget):
         # self.ui.buttonPreview.setEnabled(enable)
 
         self.buttonSave.setStyleSheet("QToolButton {color: red;}")
-        self.buttonSave.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as_red.png'))
+        self.buttonSave.setIcon(icon_or_legacy(self.app, 'save_as_red', 32, '/save_as_red.png'))
 
     def _set_plain_text(self, text):
         """Replaces the text with a text read from a file; the editor then counts as edited (not saved)."""
@@ -578,7 +579,7 @@ class AppTextEditor(QtWidgets.QWidget):
                     with open(filename, 'w', **open_kwargs) as f:
                         f.write(my_gcode)
                 self.buttonSave.setStyleSheet("")
-                self.buttonSave.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))
+                self.buttonSave.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
             except FileNotFoundError:
                 self.app.inform.emit('[WARNING] %s' % _("No such file or directory"))
                 return

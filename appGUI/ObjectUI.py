@@ -160,7 +160,7 @@ class ObjectUI(QtWidgets.QWidget):
             self.common_grid.addWidget(self.offset_button, 4, 1)
 
             self.transformations_button = FCButton(_('Transformations'))
-            self.transformations_button.setIcon(QtGui.QIcon(self.app.resource_location + '/transform.png'))
+            self.transformations_button.setIcon(icon_or_legacy(self.app, 'transform', 24, '/transform.png'))
             self.transformations_button.setToolTip(
                 _("Geometrical transformations of the current object.")
             )
@@ -430,7 +430,7 @@ class GerberObjectUI(ObjectUI):
 
         # ## Clear non-copper regions
         self.generate_ncc_button = FCButton(_('NCC'))
-        self.generate_ncc_button.setIcon(QtGui.QIcon(self.app.resource_location + '/eraser26.png'))
+        self.generate_ncc_button.setIcon(icon_or_legacy(self.app, 'eraser26', 26, '/eraser26.png'))
         self.generate_ncc_button.setToolTip(
             _("Create the Geometry Object\n"
               "for non-copper routing.")
@@ -1087,7 +1087,7 @@ class GeometryObjectUI(ObjectUI):
 
         # NCC Tool
         self.generate_ncc_button = FCButton(_('NCC'))
-        self.generate_ncc_button.setIcon(QtGui.QIcon(self.app.resource_location + '/eraser26.png'))
+        self.generate_ncc_button.setIcon(icon_or_legacy(self.app, 'eraser26', 26, '/eraser26.png'))
         self.generate_ncc_button.setToolTip(
             _("Create the Geometry Object\n"
               "for non-copper routing.")
@@ -1457,7 +1457,7 @@ class CNCObjectUI(ObjectUI):
         plugins_frame.setLayout(plugins_grid)
 
         self.transformations_button = FCButton(_('Transformations'), bold=True)
-        self.transformations_button.setIcon(QtGui.QIcon(self.app.resource_location + '/transform.png'))
+        self.transformations_button.setIcon(icon_or_legacy(self.app, 'transform', 24, '/transform.png'))
         self.transformations_button.setToolTip(_("Open the Transformation plugin for the selected objects."))
         plugins_grid.addWidget(self.transformations_button, 0, 0)
 
@@ -1491,7 +1491,7 @@ class CNCObjectUI(ObjectUI):
 
         # Save Button
         self.export_gcode_button = FCButton(_('Save'))
-        self.export_gcode_button.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))
+        self.export_gcode_button.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
         self.export_gcode_button.setToolTip(
             _("Opens dialog to save CNC Code file.")
         )
@@ -1618,7 +1618,7 @@ class DocumentObjectUI(ObjectUI):
             self.resource_loc = 'assets/resources/dark_resources'
 
         ObjectUI.__init__(self, title=_('Document Object'),
-                          icon_file=self.resource_loc + '/notes16_1.png',
+                          icon_name='notes16_1', icon_size=16,
                           parent=parent,
                           common=False,
                           app=self.app)

@@ -17,6 +17,7 @@ import numpy as np
 
 from appCommon.SafeEval import safe_eval
 from appPlugins.Common.editor_state import refuse_transform
+from appGUI.icon_fallback import icon_or_legacy
 
 from camlib import (affine_mirror_matrix, affine_rotate_matrix, affine_skew_matrix, affine_translate_matrix, app_option)
 from appHandlers.appHistory import object_state, restore_object_state, supports_matrix, transform_metadata
@@ -261,7 +262,7 @@ class AppObjectOps(QtCore.QObject):
                                                  min=-360, max=360, decimals=4,
                                                  init_val=float(app_option(self, 'tools_transform_rotate', 90)),
                                                  parent=self.ui)
-                rotatebox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/rotate.png'))
+                rotatebox.setWindowIcon(icon_or_legacy(self.app, 'rotate', 48, '/rotate.png'))
                 num, ok = rotatebox.get_value()
             else:
                 num = preset
@@ -331,7 +332,7 @@ class AppObjectOps(QtCore.QObject):
                                             min=-360, max=360, decimals=4,
                                             init_val=float(app_option(self, 'tools_transform_skew_x', 0.0)),
                                             parent=self.ui)
-            skewxbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/skewX.png'))
+            skewxbox.setWindowIcon(icon_or_legacy(self.app, 'skewX', 40, '/skewX.png'))
             num, ok = skewxbox.get_value()
             if ok:
                 # first get a bounding box to fit all
@@ -394,7 +395,7 @@ class AppObjectOps(QtCore.QObject):
                                             min=-360, max=360, decimals=4,
                                             init_val=float(app_option(self, 'tools_transform_skew_y', 0.0)),
                                             parent=self.ui)
-            skewybox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/skewY.png'))
+            skewybox.setWindowIcon(icon_or_legacy(self.app, 'skewY', 40, '/skewY.png'))
             num, ok = skewybox.get_value()
             if ok:
                 # first get a bounding box to fit all
@@ -908,7 +909,7 @@ class AppObjectOps(QtCore.QObject):
 
             dia_box = DialogBoxRadio(title=_("Move to ..."),
                                      label=_("Enter the coordinates in format X,Y:"),
-                                     icon=QtGui.QIcon(self.app.resource_location + '/move32_bis.png'),
+                                     icon=icon_or_legacy(self.app, 'move32_bis', 32, '/move32_bis.png'),
                                      initial_text=dia_box_location,
                                      reference=app_option(self, 'global_move_ref', 'abs'),
                                      parent=self.ui)

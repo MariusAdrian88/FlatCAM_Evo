@@ -505,7 +505,6 @@ class PreferencesWindow(QtWidgets.QWidget):
             self.show_page(self.pages[0])
 
     def _build_buttons(self):
-        res = self.app.resource_location
 
         self.reset_page_button = QtWidgets.QPushButton(_("Reset page to defaults"))
         self.reset_page_button.clicked.connect(lambda: self.reset_page())
@@ -518,7 +517,7 @@ class PreferencesWindow(QtWidgets.QWidget):
         self.more_menu.addAction(self.ui.menufileexportpref)
         self.more_menu.addSeparator()
 
-        self.open_folder_action = self.more_menu.addAction(QtGui.QIcon(res + '/pref.png'), _("Open Pref Folder"))
+        self.open_folder_action = self.more_menu.addAction(icon_or_legacy(self.app, 'pref', 32, '/pref.png'), _("Open Pref Folder"))
         self.open_folder_action.setToolTip(_("Open the folder where FlatCAM save the preferences files."))
         self.open_folder_action.triggered.connect(self.ui.on_preferences_open_folder)
         self.more_menu.addSeparator()
@@ -549,7 +548,7 @@ class PreferencesWindow(QtWidgets.QWidget):
         self.apply_button.setToolTip(_("Apply the current preferences without saving to a file."))
         self.apply_button.clicked.connect(lambda: self.manager.on_save_button(save_to_file=False))
 
-        self.save_button = QtWidgets.QPushButton(QtGui.QIcon(res + '/save_as.png'), _("Save"))
+        self.save_button = QtWidgets.QPushButton(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'), _("Save"))
         self.save_button.setToolTip(
             _("Save the current settings in the 'current_defaults' file\n"
               "which is the file storing the working default preferences."))

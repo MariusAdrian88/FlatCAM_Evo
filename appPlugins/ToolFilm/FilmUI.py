@@ -405,7 +405,7 @@ class FilmUI:
         generation_row = QtWidgets.QHBoxLayout()
         generation_row.addWidget(self.film_object_button)
         self.save_button = QtWidgets.QToolButton()
-        self.save_button.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))
+        self.save_button.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
         self.save_button.setToolTip(
             _("Save the generated film without regenerating it, or generate and save if needed."))
         self.save_button.setAccessibleName(_("Save film"))

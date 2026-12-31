@@ -2478,7 +2478,7 @@ class App(QtCore.QObject):
                                      pos=self.ui.menu_plugins, before=self.ui.menu_plugins_shell)
 
         self.transform_tool = ToolTransform(self)
-        self.transform_tool.install(icon=QtGui.QIcon(self.resource_location + '/transform.png'),
+        self.transform_tool.install(icon=_icon_or_legacy(self, 'transform', 24, '/transform.png'),
                                     pos=self.ui.menuoptions, separator=True)
 
         self.report_tool = ObjectReport(self)
@@ -3023,7 +3023,7 @@ class App(QtCore.QObject):
             msgbox.setWindowIcon(QtGui.QIcon(self.resource_location + '/app128.png'))
             msgbox.setText('<b>%s</b>' % title)
             msgbox.setInformativeText(txt)
-            msgbox.setIconPixmap(QtGui.QPixmap(self.resource_location + '/save_as.png'))
+            msgbox.setIconPixmap(_icon_or_legacy(self, 'save_as', 64, '/save_as.png').pixmap(64, 64))
 
             # Save changes the source object, Save as New leaves it unchanged and makes a new object
             has_save_as_new = edited_obj.kind in ["geometry", "gerber", "excellon"]
@@ -4717,7 +4717,7 @@ class App(QtCore.QObject):
             'geometry': self.resource_location + "/geometry16.png",
             "cncjob": self.resource_location + "/cnc16.png",
             "script": self.resource_location + "/script_new24.png",
-            "document": self.resource_location + "/notes16_1.png",
+            "document": _icon_or_path('notes16_1', 16, "/notes16_1.png"),
             "project": _icon_or_path('project', 16, "/project16.png"),
             "svg": self.resource_location + "/geometry16.png",
             "dxf": self.resource_location + "/dxf16.png",

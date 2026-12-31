@@ -87,7 +87,7 @@ class PCBViewerUI:
                                             "Requires a PDF reader with U3D support, such as Adobe Acrobat or Foxit.\n"
                                             "Other readers display the static PCB preview."))
         self.export_step_button = FCButton(_('STEP'))
-        self.export_step_button.setIcon(QtGui.QIcon(self.app.resource_location + '/export.png'))
+        self.export_step_button.setIcon(icon_or_legacy(self.app, 'export', 26, '/export.png'))
         self.export_step_button.setToolTip(_("Export the PCB to a STEP file (AP214) for MCAD applications.\n"
                                              "Each layer is a part of the assembly, with its color."))
         self.step_content = RadioSet([{'label': _('Board'), 'value': 'board'},

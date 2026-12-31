@@ -21,6 +21,7 @@ from appGUI.GUIElements import FCFileSaveDialog
 from appEditors.text_editor.rich_toolbar import RichTextToolbar
 # from appObjects.AppObjectTemplate import *
 from appGUI.ObjectUI import DocumentObjectUI
+from appGUI.icon_fallback import icon_or_legacy
 
 from appObjects.AppObjectTemplate import FlatCAMObj
 
@@ -444,7 +445,7 @@ class DocumentObject(FlatCAMObj):
 
         if self.document_editor_tab is not None:
             self.document_editor_tab.buttonSave.setStyleSheet("")
-            self.document_editor_tab.buttonSave.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))
+            self.document_editor_tab.buttonSave.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
         self.app.file_saved.emit('document', filename)
         self.app.inform.emit('%s: %s' % (_("Saved to"), filename))
         return True

@@ -64,7 +64,8 @@ def welcome_entries(app):
               _('Open a script for editing without executing it, or create a blank script.'),
               icon_name='script_new', icon_size=24),
         entry('document', _('Doc'), '.FlatDoc', _('Document object'),
-              _('Open a FlatCAM Evo document, or create a blank document.'), 'notes16_1.png'),
+              _('Open a FlatCAM Evo document, or create a blank document.'),
+              icon_name='notes16_1', icon_size=16),
     ]
     # Keep the displayed order, appending registry suffixes missing from the original Welcome lists.
     for item, extensions in ((pcb[0], Extensions.grb_list + Extensions.grb_open_list),
@@ -847,7 +848,7 @@ class WelcomeDialog(QtWidgets.QDialog):
         folder = os.path.dirname(os.path.abspath(item.data(KEY_ROLE)))
         # Use the application theme without inheriting the Welcome dialog's styling.
         menu = QtWidgets.QMenu()
-        open_folder = menu.addAction(QtGui.QIcon(self.app.resource_location + '/folder32_bis.png'), _('Open folder'))
+        open_folder = menu.addAction(icon_or_legacy(self.app, 'folder32_bis', 32, '/folder32_bis.png'), _('Open folder'))
         copy_link = menu.addAction(icon_or_legacy(self.app, 'copy', 32, '/copy.png'), _('Copy link'))
         action = menu.exec(self.recent_list.viewport().mapToGlobal(pos))
         if action == copy_link:

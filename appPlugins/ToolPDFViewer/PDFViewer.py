@@ -229,7 +229,7 @@ class PDFViewer(QtCore.QObject):
 
     def context_menu(self, tab, position):
         menu = QtWidgets.QMenu(tab)
-        menu.addAction(QtGui.QIcon(self.app.resource_location + '/save_as.png'),
+        menu.addAction(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'),
                        _('Save...'), lambda: self.save(tab))
         menu.addAction(icon_or_legacy(self.app, 'printer', 32, '/printer32.png'),
                        _('Print...'), lambda: self.print_document(tab))

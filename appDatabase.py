@@ -2,6 +2,7 @@
 from PyQt6 import QtGui, QtCore, QtWidgets
 from appGUI.GUIElements import FCEntry, FCButton, FCDoubleSpinner, FCComboBox, FCCheckBox, FCSpinner, \
     FCTree, RadioSet, FCFileSaveDialog, FCLabel, FCComboBox2, FCMessageBox, GLay, FCChoiceComboBox
+from appGUI.icon_fallback import icon_or_legacy
 from camlib import app_option, to_dict
 from appCommon.SafeEval import safe_eval
 from appCommon.atc import atc_number, cutter
@@ -2062,21 +2063,21 @@ class ToolsDB2UI:
         self.buttons_box.addWidget(self.remove_entry_btn)
 
         self.export_db_btn = FCButton(_("Export"))
-        self.export_db_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/export.png'))
+        self.export_db_btn.setIcon(icon_or_legacy(self.app, 'export', 26, '/export.png'))
         self.export_db_btn.setToolTip(
             _("Save the Tools Database to a custom text file.")
         )
         self.buttons_box.addWidget(self.export_db_btn)
 
         self.import_db_btn = FCButton(_("Import"))
-        self.import_db_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/import.png'))
+        self.import_db_btn.setIcon(icon_or_legacy(self.app, 'import', 26, '/import.png'))
         self.import_db_btn.setToolTip(
             _("Load the Tools Database information's from a custom text file.")
         )
         self.buttons_box.addWidget(self.import_db_btn)
 
         self.save_db_btn = FCButton(_("Save"))
-        self.save_db_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))
+        self.save_db_btn.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
         self.save_db_btn.setToolTip(
             _("Save the Tools Database information's.")
         )
@@ -2791,7 +2792,7 @@ class ToolsDB2(QtWidgets.QWidget):
 
         menu.addSeparator()
 
-        save_changes = menu.addAction(QtGui.QIcon(self.app.resource_location + '/save_as.png'), _("Save changes"))
+        save_changes = menu.addAction(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'), _("Save changes"))
         save_changes.triggered.connect(self.on_save_changes)
 
         replace_library = menu.addAction(_("Replace library from file…"))
@@ -3567,7 +3568,7 @@ class ToolsDB2(QtWidgets.QWidget):
         msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
         msgbox.setText('<b>%s</b>' % title)
         msgbox.setInformativeText(_("One or more Tools are edited.\nDo you want to save?"))
-        msgbox.setIconPixmap(QtGui.QPixmap(self.app.resource_location + '/save_as.png'))
+        msgbox.setIconPixmap(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png').pixmap(64, 64))
 
         bt_yes = msgbox.addButton(_('Yes'), QtWidgets.QMessageBox.ButtonRole.YesRole)
         bt_no = msgbox.addButton(_('No'), QtWidgets.QMessageBox.ButtonRole.NoRole)

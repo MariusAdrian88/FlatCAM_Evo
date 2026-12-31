@@ -192,7 +192,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.menufilenew.addSeparator()
 
         self.menufilenewdoc = self.menufilenew.addAction(
-            QtGui.QIcon(self.app.resource_location + '/notes16_1.png'), '%s\t%s' % (_('Document'), _('D')))
+            icon_or_legacy(self.app, 'notes16_1', 16, '/notes16_1.png'), '%s\t%s' % (_('Document'), _('D')))
         self.menufilenewdoc.setToolTip(
             _("Will create a new, empty Document Object.")
         )
@@ -220,11 +220,11 @@ class MainGUI(QtWidgets.QMainWindow):
 
         # Open G-Code ...
         self.menufileopengcode = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/code.png'), '%s...\t%s' % (_('Open G-Code'), ''), self)
+            icon_or_legacy(self.app, 'code', 26, '/code.png'), '%s...\t%s' % (_('Open G-Code'), ''), self)
         self.menufile_open.addAction(self.menufileopengcode)
 
         self.menufileopenpdf = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/notes16_1.png'), _('Open Document...'), self)
+            icon_or_legacy(self.app, 'notes16_1', 16, '/notes16_1.png'), _('Open Document...'), self)
         self.menufileopenpdf.setToolTip(_('Open a PDF, text or HTML file as a project Document.'))
         self.menufile_open.addAction(self.menufileopenpdf)
 
@@ -237,21 +237,21 @@ class MainGUI(QtWidgets.QMainWindow):
 
         # Recent
         self.recent_projects = self.menufile.addMenu(
-            QtGui.QIcon(self.app.resource_location + '/recent_files.png'), _("Recent projects"))
+            icon_or_legacy(self.app, 'recent_files', 26, '/recent_files.png'), _("Recent projects"))
         self.recent = self.menufile.addMenu(
-            QtGui.QIcon(self.app.resource_location + '/recent_files.png'), _("Recent files"))
+            icon_or_legacy(self.app, 'recent_files', 26, '/recent_files.png'), _("Recent files"))
 
         # SAVE category
-        self.menufile_save = self.menufile.addMenu(QtGui.QIcon(self.app.resource_location + '/save_as.png'), _('Save'))
+        self.menufile_save = self.menufile.addMenu(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'), _('Save'))
 
         # Save Project
         self.menufilesaveproject = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/save_as.png'), '%s...\t%s' % (_('Save Project'), _('Ctrl+S')),
+            icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'), '%s...\t%s' % (_('Save Project'), _('Ctrl+S')),
             self)
         self.menufile_save.addAction(self.menufilesaveproject)
 
         # Save Project As ...
-        self.menufilesaveprojectas = QtGui.QAction(QtGui.QIcon(self.app.resource_location + '/save_as.png'),
+        self.menufilesaveprojectas = QtGui.QAction(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'),
                                                    '%s...\t%s' % (_('Save Project As'), _('Ctrl+Shift+S')), self)
         self.menufile_save.addAction(self.menufilesaveprojectas)
 
@@ -303,7 +303,7 @@ class MainGUI(QtWidgets.QMainWindow):
 
         # Import ...
         self.menufileimport = self.menufile.addMenu(
-            QtGui.QIcon(self.app.resource_location + '/import.png'), _('Import'))
+            icon_or_legacy(self.app, 'import', 26, '/import.png'), _('Import'))
         self.menufileimportsvg = QtGui.QAction(
             icon_or_legacy(self.app, 'svg', 16, '/svg16.png'),
             '%s...\t%s' % (_('SVG as Geometry Object'), ''), self)
@@ -332,74 +332,74 @@ class MainGUI(QtWidgets.QMainWindow):
         self.menufileimportpcb = self.menufileimport.addMenu(
             icon_or_legacy(self.app, 'import_pcb', 64, '/import_pcb64.png'), _('PCB'))
         self.menufileimportpcbdoc = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            icon_or_legacy(self.app, 'import', 26, '/import.png'),
             '%s...' % _('Altium PCB (.PcbDoc)'), self)
         self.menufileimportpcb.addAction(self.menufileimportpcbdoc)
         self.menufileimportcspcbdoc = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            icon_or_legacy(self.app, 'import', 26, '/import.png'),
             '%s...' % _('CircuitStudio / CircuitMaker PCB (.CSPcbDoc)'), self)
         self.menufileimportpcb.addAction(self.menufileimportcspcbdoc)
         self.menufileimportproteus = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            icon_or_legacy(self.app, 'import', 26, '/import.png'),
             '%s...' % _('Proteus PCB (.pdsprj)'), self)
         self.menufileimportpcb.addAction(self.menufileimportproteus)
         self.menufileimportkicad = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            icon_or_legacy(self.app, 'import', 26, '/import.png'),
             '%s...' % _('KiCad PCB (.kicad_pcb)'), self)
         self.menufileimportpcb.addAction(self.menufileimportkicad)
         self.menufileimportsprint = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            icon_or_legacy(self.app, 'import', 26, '/import.png'),
             '%s...' % _('Sprint Layout 6 (.lay6)'), self)
         self.menufileimportpcb.addAction(self.menufileimportsprint)
         self.menufileimporteagle = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            icon_or_legacy(self.app, 'import', 26, '/import.png'),
             '%s...' % _('Eagle Board (.brd)'), self)
         self.menufileimportpcb.addAction(self.menufileimporteagle)
         self.menufileimportallegro = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            icon_or_legacy(self.app, 'import', 26, '/import.png'),
             '%s...' % _('OrCAD/Allegro Board (.brd)'), self)
         self.menufileimportpcb.addAction(self.menufileimportallegro)
         self.menufileimportdiptrace = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            icon_or_legacy(self.app, 'import', 26, '/import.png'),
             '%s...' % _('DipTrace PCB (.dip)'), self)
         self.menufileimportpcb.addAction(self.menufileimportdiptrace)
         self.menufileimporttarget3001 = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            icon_or_legacy(self.app, 'import', 26, '/import.png'),
             '%s...' % _('Target3001 PCB (.T3001)'), self)
         self.menufileimportpcb.addAction(self.menufileimporttarget3001)
         self.menufileimportcadstar = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            icon_or_legacy(self.app, 'import', 26, '/import.png'),
             '%s...' % _('CADSTAR PCB (.cpa)'), self)
         self.menufileimportpcb.addAction(self.menufileimportcadstar)
         self.menufileimportgeda = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            icon_or_legacy(self.app, 'import', 26, '/import.png'),
             '%s...' % _('gEDA PCB (.pcb)'), self)
         self.menufileimportpcb.addAction(self.menufileimportgeda)
         self.menufileimportpads = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            icon_or_legacy(self.app, 'import', 26, '/import.png'),
             '%s...' % _('PADS Layout PCB (.asc, .pcb)'), self)
         self.menufileimportpcb.addAction(self.menufileimportpads)
         self.menufileimporteasyedapro = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            icon_or_legacy(self.app, 'import', 26, '/import.png'),
             '%s...' % _('EasyEDA Pro PCB (.epro, .epro2, .epcb)'), self)
         self.menufileimportpcb.addAction(self.menufileimporteasyedapro)
         self.menufileimportlibrepcb = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            icon_or_legacy(self.app, 'import', 26, '/import.png'),
             '%s...' % _('LibrePCB Project (.lpp, .lppz)'), self)
         self.menufileimportpcb.addAction(self.menufileimportlibrepcb)
         self.menufileimportodb = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            icon_or_legacy(self.app, 'import', 26, '/import.png'),
             '%s...' % _('ODB++ Job (.tgz, .zip, folder)'), self)
         self.menufileimportpcb.addAction(self.menufileimportodb)
         self.menufileimportipc2581 = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            icon_or_legacy(self.app, 'import', 26, '/import.png'),
             '%s...' % _('IPC-2581 Board (.xml, .cvg, .gz, .zip)'), self)
         self.menufileimportpcb.addAction(self.menufileimportipc2581)
         self.menufileimport.addSeparator()
 
         # Export ...
         self.menufileexport = self.menufile.addMenu(
-            QtGui.QIcon(self.app.resource_location + '/export.png'), _('Export'))
+            icon_or_legacy(self.app, 'export', 26, '/export.png'), _('Export'))
         self.menufileexport.setToolTipsVisible(True)
 
         self.menufileexportsvg = QtGui.QAction(
@@ -470,7 +470,7 @@ class MainGUI(QtWidgets.QMainWindow):
 
         # Save Defaults
         self.menufilesavedefaults = QtGui.QAction(
-            QtGui.QIcon(self.app.resource_location + '/defaults.png'),
+            icon_or_legacy(self.app, 'defaults', 26, '/defaults.png'),
             '%s\t%s' % (_('Use project settings as Preferences'), ''), self)
         self.menufile_backup.addAction(self.menufilesavedefaults)
 
@@ -536,13 +536,13 @@ class MainGUI(QtWidgets.QMainWindow):
             icon_or_legacy(self.app, 'convert', 24, '/convert24.png'), _('Conversion'))
 
         self.menueditconvert_any2geo = self.menuedit_convert.addAction(
-            QtGui.QIcon(self.app.resource_location + '/copy_geo.png'),
+            icon_or_legacy(self.app, 'copy_geo', 16, '/copy_geo.png'),
             '%s\t%s' % (_('Convert Any to Geo'), ''))
         self.menueditconvert_any2gerber = self.menuedit_convert.addAction(
-            QtGui.QIcon(self.app.resource_location + '/copy_geo.png'),
+            icon_or_legacy(self.app, 'copy_geo', 16, '/copy_geo.png'),
             '%s\t%s' % (_('Convert Any to Gerber'), ''))
         self.menueditconvert_any2excellon = self.menuedit_convert.addAction(
-            QtGui.QIcon(self.app.resource_location + '/copy_geo.png'),
+            icon_or_legacy(self.app, 'copy_geo', 16, '/copy_geo.png'),
             '%s\t%s' % (_('Convert Any to Excellon'), ''))
         self.menuedit_convert.setToolTipsVisible(True)
 
@@ -589,7 +589,7 @@ class MainGUI(QtWidgets.QMainWindow):
         # Separator
         self.menuedit.addSeparator()
         self.menuedit_numeric_move = self.menuedit.addAction(
-            QtGui.QIcon(self.app.resource_location + '/move32_bis.png'),
+            icon_or_legacy(self.app, 'move32_bis', 32, '/move32_bis.png'),
             '%s\t%s' % (_('Num Move'), ''))
         self.menueditorigin = self.menuedit.addAction(
             icon_or_legacy(self.app, 'origin', 16, '/origin16.png'),
@@ -611,13 +611,13 @@ class MainGUI(QtWidgets.QMainWindow):
         # Separator
         self.menuedit.addSeparator()
         self.menueditselectall = self.menuedit.addAction(
-            QtGui.QIcon(self.app.resource_location + '/select_all.png'),
+            icon_or_legacy(self.app, 'select_all', 16, '/select_all.png'),
             '%s\t%s' % (_('Select All'), _('Ctrl+A')))
 
         # Separator
         self.menuedit.addSeparator()
         self.menueditpreferences = self.menuedit.addAction(
-            QtGui.QIcon(self.app.resource_location + '/pref.png'),
+            icon_or_legacy(self.app, 'pref', 32, '/pref.png'),
             '%s\t%s' % (_('Preferences'), _('Shift+P')))
 
         # #############################################################################################################
@@ -626,25 +626,25 @@ class MainGUI(QtWidgets.QMainWindow):
 
         self.menuoptions = self.menu.addMenu(_('Options'))
         self.menuoptions_transform_rotate = self.menuoptions.addAction(
-            QtGui.QIcon(self.app.resource_location + '/rotate.png'),
+            icon_or_legacy(self.app, 'rotate', 48, '/rotate.png'),
             '%s\t%s' % (_("Rotate Selection"), _('Shift+(R)')))
         # Separator
         self.menuoptions.addSeparator()
 
         self.menuoptions_transform_skewx = self.menuoptions.addAction(
-            QtGui.QIcon(self.app.resource_location + '/skewX.png'),
+            icon_or_legacy(self.app, 'skewX', 40, '/skewX.png'),
             '%s\t%s' % (_("Skew on X axis"), _('Shift+X')))
         self.menuoptions_transform_skewy = self.menuoptions.addAction(
-            QtGui.QIcon(self.app.resource_location + '/skewY.png'),
+            icon_or_legacy(self.app, 'skewY', 40, '/skewY.png'),
             '%s\t%s' % (_("Skew on Y axis"), _('Shift+Y')))
 
         # Separator
         self.menuoptions.addSeparator()
         self.menuoptions_transform_flipx = self.menuoptions.addAction(
-            QtGui.QIcon(self.app.resource_location + '/flipx.png'),
+            icon_or_legacy(self.app, 'flipx', 16, '/flipx.png'),
             '%s\t%s' % (_("Flip on X axis"), _('X')))
         self.menuoptions_transform_flipy = self.menuoptions.addAction(
-            QtGui.QIcon(self.app.resource_location + '/flipy.png'),
+            icon_or_legacy(self.app, 'flipy', 16, '/flipy.png'),
             '%s\t%s' % (_("Flip on Y axis"), _('Y')))
         # Separator
         self.menuoptions.addSeparator()
@@ -674,7 +674,7 @@ class MainGUI(QtWidgets.QMainWindow):
         # ################################## View # ###################################################################
         # #############################################################################################################
         self.menuview = self.menu.addMenu(_('View'))
-        self.menuview.addAction(QtGui.QIcon(self.app.resource_location + '/restore_layout.png'),
+        self.menuview.addAction(icon_or_legacy(self.app, 'restore_layout', 32, '/restore_layout.png'),
                                 _('Restore Layout')).triggered.connect(lambda: self.app.on_layout())
         self.menuview.addSeparator()
         self.menuviewenable = self.menuview.addAction(
@@ -750,7 +750,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.menuobjects = self.menu.addMenu(_('Objects'))
         self.menuobjects.addSeparator()
         self.menuobjects_selall = self.menuobjects.addAction(
-            QtGui.QIcon(self.app.resource_location + '/select_all.png'),
+            icon_or_legacy(self.app, 'select_all', 16, '/select_all.png'),
             '%s\t%s' % (_('Select All'), ''))
         self.menuobjects_unselall = self.menuobjects.addAction(
             icon_or_legacy(self.app, 'deselect_all', 32, '/deselect_all32.png'),
@@ -821,7 +821,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.menuhelp.addSeparator()
 
         self.menuhelp_readme = self.menuhelp.addAction(
-            QtGui.QIcon(self.app.resource_location + '/warning.png'),
+            icon_or_legacy(self.app, 'warning', 48, '/warning.png'),
             '%s\t%s' % (_("How To"), ''))
 
         self.menuhelp_about = self.menuhelp.addAction(
@@ -884,7 +884,7 @@ class MainGUI(QtWidgets.QMainWindow):
             icon_or_legacy(self.app, 'copy', 16, '/copy16.png'),
             '%s\t%s' % (_("Copy"), _('C')))
         self.geo_import_menuitem = self.geo_editor_menu.addAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            icon_or_legacy(self.app, 'import', 26, '/import.png'),
             '%s\t%s' % (_("Import"), ''))
         self.geo_import_image_menuitem = self.geo_editor_menu.addAction(
             icon_or_legacy(self.app, 'image_import', 64, '/image_import64.png'),
@@ -910,7 +910,7 @@ class MainGUI(QtWidgets.QMainWindow):
             '%s\t%s' % (_("Paint"), _('I'))
         )
         self.geo_transform_menuitem = self.geo_editor_menu.addAction(
-            QtGui.QIcon(self.app.resource_location + '/transform.png'),
+            icon_or_legacy(self.app, 'transform', 24, '/transform.png'),
             '%s\t%s' % (_("Transform"), _('Alt+R'))
         )
         self.geo_editor_menu.addSeparator()
@@ -934,10 +934,10 @@ class MainGUI(QtWidgets.QMainWindow):
         self.exc_editor_menu.addSeparator()
 
         self.exc_add_array_slot_menuitem = self.exc_editor_menu.addAction(
-            QtGui.QIcon(self.app.resource_location + '/slot_array26.png'),
+            icon_or_legacy(self.app, 'slot_array26', 26, '/slot_array26.png'),
             '%s\t%s' % (_('Slot Array'), _('Q')))
         self.exc_add_slot_menuitem = self.exc_editor_menu.addAction(
-            QtGui.QIcon(self.app.resource_location + '/slot26.png'),
+            icon_or_legacy(self.app, 'slot26', 26, '/slot26.png'),
             '%s\t%s' % (_('Slot'), _('W')))
         self.exc_editor_menu.addSeparator()
 
@@ -967,7 +967,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.grb_add_rectangle_menuitem = self.grb_editor_menu.addAction(
             icon_or_legacy(self.app, 'rectangle', 32, '/rectangle32.png'), _("Rect. Reg"))
         self.grb_add_copper_pour_menuitem = self.grb_editor_menu.addAction(
-            QtGui.QIcon(self.app.resource_location + '/copper_pour.png'), _("Copper Pour"))
+            icon_or_legacy(self.app, 'copper_pour', 64, '/copper_pour.png'), _("Copper Pour"))
         self.grb_add_text_menuitem = self.grb_editor_menu.addAction(
             icon_or_legacy(self.app, 'text', 32, '/text32.png'), _("Text Reg"))
         self.grb_add_arc_menuitem = self.grb_editor_menu.addAction(
@@ -1012,15 +1012,14 @@ class MainGUI(QtWidgets.QMainWindow):
             icon_or_legacy(self.app, 'markarea', 32, '/markarea32.png'),
             '%s\t%s' % (_('Mark Area'), _('Alt+A')))
         self.grb_add_eraser_menuitem = self.grb_editor_menu.addAction(
-            QtGui.QIcon(self.app.resource_location + '/eraser26.png'),
+            icon_or_legacy(self.app, 'eraser26', 26, '/eraser26.png'),
             '%s\t%s' % (_('Eraser'), _('Ctrl+E')))
         self.grb_transform_menuitem = self.grb_editor_menu.addAction(
-            QtGui.QIcon(self.app.resource_location + '/transform.png'),
+            icon_or_legacy(self.app, 'transform', 24, '/transform.png'),
             '%s\t%s' % (_("Transform"), _('Alt+R')))
         self.grb_editor_menu.addSeparator()
 
-        res = self.app.resource_location
-        self.grb_select_menu = self.grb_editor_menu.addMenu(QtGui.QIcon(res + '/select_all.png'), _("Select"))
+        self.grb_select_menu = self.grb_editor_menu.addMenu(icon_or_legacy(self.app, 'select_all', 16, '/select_all.png'), _("Select"))
         self.grb_invert_selection_menuitem = self.grb_select_menu.addAction(
             icon_or_legacy(self.app, 'invert', 32, '/invert32.png'), _("Invert Selection"))
         self.grb_select_pads_menuitem = self.grb_select_menu.addAction(
@@ -1060,7 +1059,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.grb_round_sizes_menuitem = self.grb_aperture_menu.addAction(
             icon_or_legacy(self.app, 'scale', 32, '/scale32.png'), _("Round Sizes"))
         self.grb_select_same_type_menuitem = self.grb_aperture_menu.addAction(
-            QtGui.QIcon(res + '/select_all.png'), _("Select Same Type"))
+            icon_or_legacy(self.app, 'select_all', 16, '/select_all.png'), _("Select Same Type"))
 
         self.grb_auto_menu = self.grb_editor_menu.addMenu(icon_or_legacy(self.app, 'replace', 32, '/replace32.png'), _("Automatic"))
         self.grb_pads_to_flashes_menuitem = self.grb_auto_menu.addAction(
@@ -1158,9 +1157,9 @@ class MainGUI(QtWidgets.QMainWindow):
         self.menuprojectdelete = self.menuproject.addAction(
             self._get_icon('delete', 32), _('Delete'))
         self.menuprojectsave = self.menuproject.addAction(
-            QtGui.QIcon(self.app.resource_location + '/save_as.png'), _('Save'))
+            icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'), _('Save'))
         self.menuprojectexport = self.menuproject.addMenu(
-            QtGui.QIcon(self.app.resource_location + '/export.png'), _('Export'))
+            icon_or_legacy(self.app, 'export', 26, '/export.png'), _('Export'))
 
         self.menuprojectexport_dxf = self.menuprojectexport.addAction(
             icon_or_legacy(self.app, 'project_export_dxf', 32, '/project_export_dxf32.png'),
@@ -1182,11 +1181,11 @@ class MainGUI(QtWidgets.QMainWindow):
         self.menuprojectjoin = self.menuproject.addMenu(
             icon_or_legacy(self.app, 'join', 16, '/join16.png'), _('Join'))
         self.menuprojectjoin_gerber = self.menuprojectjoin.addAction(
-            QtGui.QIcon(self.app.resource_location + '/gerber16_project.png'), _('As Gerber'))
+            icon_or_legacy(self.app, 'gerber16_project', 16, '/gerber16_project.png'), _('As Gerber'))
         self.menuprojectjoin_excellon = self.menuprojectjoin.addAction(
-            QtGui.QIcon(self.app.resource_location + '/excellon16_project.png'), _('As Excellon'))
+            icon_or_legacy(self.app, 'excellon16_project', 16, '/excellon16_project.png'), _('As Excellon'))
         self.menuprojectjoin_geometry = self.menuprojectjoin.addAction(
-            QtGui.QIcon(self.app.resource_location + '/geometry16_project.png'), _('As Geometry'))
+            icon_or_legacy(self.app, 'geometry16_project', 16, '/geometry16_project.png'), _('As Geometry'))
         self.menuproject.addSeparator()
 
         self.menuprojectproperties = self.menuproject.addAction(
@@ -1503,9 +1502,9 @@ class MainGUI(QtWidgets.QMainWindow):
         self.add_drill_array_btn = self.exc_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'addarray', 16, '/addarray16.png'), _('Add Drill Array'))
         self.add_slot_btn = self.exc_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/slot26.png'), _('Add Slot'))
+            icon_or_legacy(self.app, 'slot26', 26, '/slot26.png'), _('Add Slot'))
         self.add_slot_array_btn = self.exc_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/slot_array26.png'), _('Add Slot Array'))
+            icon_or_legacy(self.app, 'slot_array26', 26, '/slot_array26.png'), _('Add Slot Array'))
         self.resize_drill_btn = self.exc_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'resize', 16, '/resize16.png'), _('Resize Drill'))
         self.exc_edit_toolbar.addSeparator()
@@ -1546,7 +1545,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.geo_add_paint_btn = self.geo_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'paint', 32, '/paint32.png'), _('Paint'))
         self.geo_eraser_btn = self.geo_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/eraser26.png'), _('Eraser'))
+            icon_or_legacy(self.app, 'eraser26', 26, '/eraser26.png'), _('Eraser'))
 
         self.geo_edit_toolbar.addSeparator()
         self.geo_union_btn = self.geo_edit_toolbar.addAction(
@@ -1583,14 +1582,14 @@ class MainGUI(QtWidgets.QMainWindow):
         self.geo_copy_btn = self.geo_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'copy', 32, '/copy32.png'), _("Copy"))
         self.geo_import_btn = self.geo_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'), _("Import"))
+            icon_or_legacy(self.app, 'import', 26, '/import.png'), _("Import"))
         self.geo_import_image_btn = self.geo_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'image_import', 64, '/image_import64.png'), _("Import Image"))
 
         self.geo_delete_btn = self.geo_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'trash', 32, '/trash32.png'), _("Delete"))
         self.geo_transform_btn = self.geo_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/transform.png'), _("Transform"))
+            icon_or_legacy(self.app, 'transform', 24, '/transform.png'), _("Transform"))
         self.geo_edit_toolbar.addSeparator()
         self.geo_move_btn = self.geo_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'move', 32, '/move32.png'), _("Move"))
@@ -1623,7 +1622,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.grb_add_rectangle_btn.setToolTip(_("Rectangular Region"))
 
         self.grb_add_copper_pour_btn = self.grb_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/copper_pour.png'), _("Copper Pour"))
+            icon_or_legacy(self.app, 'copper_pour', 64, '/copper_pour.png'), _("Copper Pour"))
 
         self.grb_add_text_btn = self.grb_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'text', 32, '/text32.png'), _("Text Reg"))
@@ -1647,10 +1646,10 @@ class MainGUI(QtWidgets.QMainWindow):
         self.aperture_markarea_btn = self.grb_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'markarea', 32, '/markarea32.png'), _('Mark Area'))
         self.grb_import_btn = self.grb_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'), _('Import'))
+            icon_or_legacy(self.app, 'import', 26, '/import.png'), _('Import'))
 
         self.aperture_eraser_btn = self.grb_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/eraser26.png'), _('Eraser'))
+            icon_or_legacy(self.app, 'eraser26', 26, '/eraser26.png'), _('Eraser'))
 
         self.grb_edit_toolbar.addSeparator()
         self.aperture_copy_btn = self.grb_edit_toolbar.addAction(
@@ -1658,7 +1657,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.aperture_delete_btn = self.grb_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'trash', 32, '/trash32.png'), _("Delete"))
         self.grb_transform_btn = self.grb_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/transform.png'), _("Transform"))
+            icon_or_legacy(self.app, 'transform', 24, '/transform.png'), _("Transform"))
         self.grb_edit_toolbar.addSeparator()
         self.aperture_move_btn = self.grb_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'move', 32, '/move32.png'), _("Move"))
@@ -1669,8 +1668,8 @@ class MainGUI(QtWidgets.QMainWindow):
 
         # Snap GRID toolbar is always active to facilitate usage of measurements done on GRID
         grid_icon = QtGui.QIcon(self.app.resource_location + '/grid18.png')
-        grid_icon.addFile(self.app.resource_location + '/grid18_status.png', QtCore.QSize(),
-                          QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.On)
+        grid_icon.addPixmap(icon_or_legacy(self.app, 'grid18_status', 18, '/grid18_status.png').pixmap(18, 18),
+                            QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.On)
         self.grid_snap_btn = self.grid_toolbar.addAction(grid_icon, _('Snap to grid'))
         self.grid_gap_x_entry = FCEntry2()
         self.grid_gap_x_entry.setMaximumWidth(70)
@@ -1956,7 +1955,7 @@ class MainGUI(QtWidgets.QMainWindow):
 
         # Grids
         self.cmenu_gridmenu = self.popMenu.addMenu(
-            QtGui.QIcon(self.app.resource_location + '/grid32_menu.png'), _("Grids"))
+            icon_or_legacy(self.app, 'grid32_menu', 32, '/grid32_menu.png'), _("Grids"))
 
         self.popMenu.addSeparator()
 
@@ -2030,7 +2029,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.draw_paint = self.g_editor_cmenu.addAction(
             icon_or_legacy(self.app, 'paint', 32, '/paint32.png'), _("Paint"))
         self.draw_eraser = self.g_editor_cmenu.addAction(
-            QtGui.QIcon(self.app.resource_location + '/eraser26.png'), _("Eraser"))
+            icon_or_legacy(self.app, 'eraser26', 26, '/eraser26.png'), _("Eraser"))
         self.g_editor_cmenu.addSeparator()
 
         self.draw_union = self.g_editor_cmenu.addAction(
@@ -2046,7 +2045,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.draw_cut = self.g_editor_cmenu.addAction(
             icon_or_legacy(self.app, 'cutpath', 32, '/cutpath32.png'), _("Cut"))
         self.draw_transform = self.g_editor_cmenu.addAction(
-            QtGui.QIcon(self.app.resource_location + '/transform.png'), _("Transform"))
+            icon_or_legacy(self.app, 'transform', 24, '/transform.png'), _("Transform"))
 
         self.g_editor_cmenu.addSeparator()
         self.draw_move = self.g_editor_cmenu.addAction(
@@ -2079,11 +2078,11 @@ class MainGUI(QtWidgets.QMainWindow):
         self.grb_draw_markarea = self.grb_editor_cmenu.addAction(
             icon_or_legacy(self.app, 'markarea', 32, '/markarea32.png'), _("Mark Area"))
         self.grb_draw_eraser = self.grb_editor_cmenu.addAction(
-            QtGui.QIcon(self.app.resource_location + '/eraser26.png'), _("Eraser"))
+            icon_or_legacy(self.app, 'eraser26', 26, '/eraser26.png'), _("Eraser"))
         self.grb_editor_cmenu.addSeparator()
 
         self.grb_draw_transformations = self.grb_editor_cmenu.addAction(
-            QtGui.QIcon(self.app.resource_location + '/transform.png'), _("Transform"))
+            icon_or_legacy(self.app, 'transform', 24, '/transform.png'), _("Transform"))
         self.grb_editor_cmenu.addSeparator()
         # the same menus and actions as in the Gerber Editor menu
         for submenu in (self.grb_select_menu, self.grb_track_edit_menu, self.grb_aperture_menu, self.grb_auto_menu):
@@ -2100,9 +2099,9 @@ class MainGUI(QtWidgets.QMainWindow):
             icon_or_legacy(self.app, 'addarray', 32, '/addarray32.png'), _("Drill Array"))
         self.e_editor_cmenu.addSeparator()
         self.slot = self.e_editor_cmenu.addAction(
-            QtGui.QIcon(self.app.resource_location + '/slot26.png'), _("Slot"))
+            icon_or_legacy(self.app, 'slot26', 26, '/slot26.png'), _("Slot"))
         self.slot_array = self.e_editor_cmenu.addAction(
-            QtGui.QIcon(self.app.resource_location + '/slot_array26.png'), _("Slot Array"))
+            icon_or_legacy(self.app, 'slot_array26', 26, '/slot_array26.png'), _("Slot Array"))
         self.e_editor_cmenu.addSeparator()
         self.drill_resize = self.e_editor_cmenu.addAction(
             icon_or_legacy(self.app, 'resize', 16, '/resize16.png'), _("Resize Drill"))
@@ -2119,7 +2118,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.popMenu.addSeparator()
 
         self.popmenu_numeric_move = self.popMenu.addAction(
-            QtGui.QIcon(self.app.resource_location + '/move32_bis.png'), _("Num Move"))
+            icon_or_legacy(self.app, 'move32_bis', 32, '/move32_bis.png'), _("Num Move"))
         self.popmenu_move2origin = self.popMenu.addAction(
             icon_or_legacy(self.app, 'move2origin', 32, '/move2origin32.png'), _("Move2Origin"))
         self.popmenu_move = self.popMenu.addAction(
@@ -2870,9 +2869,9 @@ class MainGUI(QtWidgets.QMainWindow):
         self.resize_drill_btn = self.exc_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'resize', 16, '/resize16.png'), _('Resize Drill'))
         self.add_slot_btn = self.exc_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/slot26.png'), _('Add Slot'))
+            icon_or_legacy(self.app, 'slot26', 26, '/slot26.png'), _('Add Slot'))
         self.add_slot_array_btn = self.exc_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/slot_array26.png'), _('Add Slot Array'))
+            icon_or_legacy(self.app, 'slot_array26', 26, '/slot_array26.png'), _('Add Slot Array'))
         self.exc_edit_toolbar.addSeparator()
 
         self.copy_drill_btn = self.exc_edit_toolbar.addAction(
@@ -2909,7 +2908,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.geo_add_paint_btn = self.geo_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'paint', 32, '/paint32.png'), _('Paint'))
         self.geo_eraser_btn = self.geo_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/eraser26.png'), _('Eraser'))
+            icon_or_legacy(self.app, 'eraser26', 26, '/eraser26.png'), _('Eraser'))
 
         self.geo_edit_toolbar.addSeparator()
         self.geo_union_btn = self.geo_edit_toolbar.addAction(
@@ -2938,13 +2937,13 @@ class MainGUI(QtWidgets.QMainWindow):
         self.geo_copy_btn = self.geo_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'copy', 32, '/copy32.png'), _("Copy"))
         self.geo_import_btn = self.geo_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'), _("Import"))
+            icon_or_legacy(self.app, 'import', 26, '/import.png'), _("Import"))
         self.geo_import_image_btn = self.geo_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'image_import', 64, '/image_import64.png'), _("Import Image"))
         self.geo_delete_btn = self.geo_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'trash', 32, '/trash32.png'), _("Delete"))
         self.geo_transform_btn = self.geo_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/transform.png'), _("Transform"))
+            icon_or_legacy(self.app, 'transform', 24, '/transform.png'), _("Transform"))
 
         self.geo_edit_toolbar.addSeparator()
         self.geo_move_btn = self.geo_edit_toolbar.addAction(
@@ -2978,7 +2977,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.grb_add_rectangle_btn.setToolTip(_("Rectangular Region"))
 
         self.grb_add_copper_pour_btn = self.grb_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/copper_pour.png'), _("Copper Pour"))
+            icon_or_legacy(self.app, 'copper_pour', 64, '/copper_pour.png'), _("Copper Pour"))
 
         self.grb_add_text_btn = self.grb_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'text', 32, '/text32.png'), _("Text Reg"))
@@ -3002,10 +3001,10 @@ class MainGUI(QtWidgets.QMainWindow):
         self.aperture_markarea_btn = self.grb_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'markarea', 32, '/markarea32.png'), _('Mark Area'))
         self.grb_import_btn = self.grb_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/import.png'), _('Import Shape'))
+            icon_or_legacy(self.app, 'import', 26, '/import.png'), _('Import Shape'))
 
         self.aperture_eraser_btn = self.grb_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/eraser26.png'), _('Eraser'))
+            icon_or_legacy(self.app, 'eraser26', 26, '/eraser26.png'), _('Eraser'))
 
         self.grb_edit_toolbar.addSeparator()
         self.aperture_copy_btn = self.grb_edit_toolbar.addAction(
@@ -3013,7 +3012,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.aperture_delete_btn = self.grb_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'trash', 32, '/trash32.png'), _("Delete"))
         self.grb_transform_btn = self.grb_edit_toolbar.addAction(
-            QtGui.QIcon(self.app.resource_location + '/transform.png'), _("Transform"))
+            icon_or_legacy(self.app, 'transform', 24, '/transform.png'), _("Transform"))
         self.grb_edit_toolbar.addSeparator()
         self.aperture_move_btn = self.grb_edit_toolbar.addAction(
             icon_or_legacy(self.app, 'move', 32, '/move32.png'), _("Move"))

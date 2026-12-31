@@ -797,7 +797,7 @@ class GcodeSenderUI:
         heightmap_box.addWidget(self.stop_probing_button)
 
         self.grbl_save_height_map_button = QtWidgets.QToolButton()
-        self.grbl_save_height_map_button.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))
+        self.grbl_save_height_map_button.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
         self.grbl_save_height_map_button.setToolTip(
             _("Will save the GRBL height map.")
         )
@@ -965,7 +965,7 @@ class GcodeSenderUI:
         ov_grid.setRowStretch(5, 1)
 
         self.save_levelled_button = FCButton(_("Save levelled G-code"))
-        self.save_levelled_button.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))
+        self.save_levelled_button.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
         self.save_levelled_button.setToolTip(_("Save the G-code that the sender streams, after the levelling."))
 
         self.view3d_button = FCButton(_("Show in Plot 3D"))

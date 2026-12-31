@@ -623,7 +623,7 @@ class IsoUI:
         # Select All/None
         sel_hlay = QtWidgets.QHBoxLayout()
         self.sel_all_btn = FCButton(_("Select All"))
-        self.sel_all_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/select_all.png'))
+        self.sel_all_btn.setIcon(icon_or_legacy(self.app, 'select_all', 16, '/select_all.png'))
 
         self.sel_all_btn.setToolTip(
             _("Select all available.")

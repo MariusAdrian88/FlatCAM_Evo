@@ -518,7 +518,7 @@ class SolderUI:
         # Save and Review GCode
         buttons_hlay = QtWidgets.QHBoxLayout()
         self.solder_gcode_save_btn = FCButton(_("Save GCode"), bold=True)
-        self.solder_gcode_save_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))
+        self.solder_gcode_save_btn.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
         self.solder_gcode_save_btn.setToolTip(
             _("Save the generated GCode for Solder Paste dispensing\n"
               "on PCB pads, to a file.")

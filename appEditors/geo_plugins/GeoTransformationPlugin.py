@@ -5,6 +5,7 @@ from appCommon.SafeEval import safe_eval
 from camlib import app_option
 from appGUI.GUIElements import VerticalScrollArea, FCLabel, FCButton, FCFrame, GLay, FCDoubleSpinner, \
     FCInputDoubleSpinner, FCComboBox, NumericalEvalTupleEntry, FCCheckBox, OptionalInputSection
+from appGUI.icon_fallback import icon_or_legacy
 
 import numpy as np
 
@@ -484,7 +485,7 @@ class TransformEditorTool(AppToolEditor):
                                        min=-359.9999, max=360.0000, decimals=self.decimals,
                                        init_val=float(app_option(self.app, 'tools_transform_rotate')),
                                        parent=self.app.ui)
-        val_box.set_icon(QtGui.QIcon(self.app.resource_location + '/rotate.png'))
+        val_box.set_icon(icon_or_legacy(self.app, 'rotate', 48, '/rotate.png'))
 
         val, ok = val_box.get_value()
         if ok:
@@ -539,7 +540,7 @@ class TransformEditorTool(AppToolEditor):
                                        min=-359.9999, max=360.0000, decimals=self.decimals,
                                        init_val=float(app_option(self.app, 'tools_transform_skew_x')),
                                        parent=self.app.ui)
-        val_box.set_icon(QtGui.QIcon(self.app.resource_location + '/skewX.png'))
+        val_box.set_icon(icon_or_legacy(self.app, 'skewX', 40, '/skewX.png'))
 
         val, ok = val_box.get_value()
         if ok:
@@ -554,7 +555,7 @@ class TransformEditorTool(AppToolEditor):
                                        min=-359.9999, max=360.0000, decimals=self.decimals,
                                        init_val=float(app_option(self.app, 'tools_transform_skew_y')),
                                        parent=self.app.ui)
-        val_box.set_icon(QtGui.QIcon(self.app.resource_location + '/skewY.png'))
+        val_box.set_icon(icon_or_legacy(self.app, 'skewY', 40, '/skewY.png'))
 
         val, ok = val_box.get_value()
         if ok:

@@ -27,6 +27,7 @@ from appEditors.exc_plugins.ExcProperties import (diagnose_features, feature_pro
 
 from appGUI.GUIElements import FCEntry, FCTable, FCDoubleSpinner, FCButton, FCLabel, FCFrame, GLay, \
     show_selected_rows
+from appGUI.icon_fallback import icon_or_legacy
 from appEditors.appGeoEditor import (FCShapeTool, DrawTool, DrawToolShape, DrawToolUtilityShape, AppGeoEditor,
                                      PICK_TOLERANCE_PX, CLICK_DRAG_THRESHOLD_PX)
 from appEditors.appGerberEditor import edit_copy_name, get_finite_bounds
@@ -313,7 +314,7 @@ class DrillAdd(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location + '/aero_drill.png'))
+        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_drill', 49, '/aero_drill.png').pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         # #############################################################################################################
@@ -572,7 +573,7 @@ class DrillArray(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location + '/aero_drill_array.png'))
+        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_drill_array', 49, '/aero_drill_array.png').pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         # #############################################################################################################
@@ -999,7 +1000,7 @@ class SlotAdd(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location + '/aero_slot.png'))
+        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_slot', 49, '/aero_slot.png').pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.radius = float(self.selected_dia / 2.0)
@@ -1383,7 +1384,7 @@ class SlotArray(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location + '/aero_array.png'))
+        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_array', 49, '/aero_array.png').pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         # #############################################################################################################

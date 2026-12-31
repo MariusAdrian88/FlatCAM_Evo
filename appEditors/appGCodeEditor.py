@@ -13,6 +13,7 @@ from appEditors.appTextEditor import AppTextEditor
 from appEditors.text_editor.code_edit import extra_selection
 from appObjects.CNCJobObject import CNCJobObject
 from appGUI.GUIElements import FCTextArea, FCEntry, FCButton, FCTable, GLay, FCLabel, checkbox_column_width
+from appGUI.icon_fallback import icon_or_legacy
 
 # from io import StringIO
 
@@ -683,7 +684,7 @@ class AppGCodeEditor(QtCore.QObject):
         # self.ui.buttonPreview.setEnabled(enable)
 
         self.ui.buttonSave.setStyleSheet("QPushButton {color: red;}")
-        self.ui.buttonSave.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as_red.png'))
+        self.ui.buttonSave.setIcon(icon_or_legacy(self.app, 'save_as_red', 32, '/save_as_red.png'))
 
     def insert_code_snippet_1(self):
         """
@@ -740,7 +741,7 @@ class AppGCodeEditor(QtCore.QObject):
         self.deactivate()
 
         self.ui.gcode_editor_tab.buttonSave.setStyleSheet("")
-        self.ui.gcode_editor_tab.buttonSave.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))
+        self.ui.gcode_editor_tab.buttonSave.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
 
     def on_open_gcode(self):
         """
