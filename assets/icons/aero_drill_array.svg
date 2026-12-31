@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <path d="M4.2 2.6v13.2l3-2.8 1.9 4.2 2-.9-1.9-4.2h4.2z" fill="var(--accent2)" stroke="var(--ink)" stroke-width="1.2" stroke-linejoin="round"/>
+  <path d="M5.6 5.5v6" stroke="var(--paper)" stroke-width="0.9" stroke-linecap="round" opacity="0.8"/>
+  <path d="M18.3 3.4v2.1" stroke="var(--ink)" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M17.3 5.5h2l-1 1.7z" fill="var(--accent2)" stroke="var(--ink)" stroke-width="0.7" stroke-linejoin="round"/>
+  <circle cx="16" cy="9.5" r="1.7" fill="var(--tint)" stroke="var(--accent)" stroke-width="1"/>
+  <circle cx="16" cy="9.5" r="0.65" fill="var(--accent2)"/>
+  <circle cx="20.6" cy="9.5" r="1.7" fill="var(--tint)" stroke="var(--accent)" stroke-width="1"/>
+  <circle cx="20.6" cy="9.5" r="0.65" fill="var(--accent2)"/>
+  <circle cx="16" cy="14.5" r="1.7" fill="var(--tint)" stroke="var(--accent)" stroke-width="1"/>
+  <circle cx="16" cy="14.5" r="0.65" fill="var(--accent2)"/>
+  <circle cx="20.6" cy="14.5" r="1.7" fill="var(--tint)" stroke="var(--accent)" stroke-width="1"/>
+  <circle cx="20.6" cy="14.5" r="0.65" fill="var(--accent2)"/>
+</svg>

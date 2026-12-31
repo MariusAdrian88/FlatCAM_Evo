@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="8" fill="none" stroke="var(--border)" stroke-width="1.2"/>
+  <circle cx="12" cy="12" r="8" fill="none" stroke="var(--accent)" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="45 5.27" transform="rotate(288 12 12)"/>
+  <circle cx="12" cy="12" r="2.6" fill="var(--accent2)" stroke="var(--accent)" stroke-width="0.9"/>
+  <circle cx="11.2" cy="11.2" r="0.8" fill="var(--paper)"/>
+</svg>

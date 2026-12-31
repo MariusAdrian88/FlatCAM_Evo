@@ -628,6 +628,74 @@ EDITOR_CONTROLS_SVG_NAMES = [
     'plugins_machining',
 ]
 
+# Workbench artboards 11/12 (design/icon-theme/): the 55 names outside the
+# 214-icon catalog. Each tuple is (legacy raster filename used by the code,
+# SVG base name under assets/icons/). The base keeps the size digit for
+# eraser/slot/slot_array because 26 is not a known icon size, so
+# normalize_icon_name() does not strip it ('eraser26.png' -> 'eraser26').
+REMAINING_OBJECTS_SVG_NAMES = [
+    ('gerber16_project.png', 'gerber16_project'),
+    ('excellon16_project.png', 'excellon16_project'),
+    ('geometry16_project.png', 'geometry16_project'),
+    ('cnc16_project.png', 'cnc16_project'),
+    ('script16_project.png', 'script16_project'),
+    ('notes16_project.png', 'notes16_project'),
+    ('notes16_1.png', 'notes16_1'),
+    ('aero.png', 'aero'),
+    ('aero_arc.png', 'aero_arc'),
+    ('aero_array.png', 'aero_array'),
+    ('aero_circle.png', 'aero_circle'),
+    ('aero_circle_geo.png', 'aero_circle_geo'),
+    ('aero_disc.png', 'aero_disc'),
+    ('aero_drill.png', 'aero_drill'),
+    ('aero_drill_array.png', 'aero_drill_array'),
+    ('aero_semidisc.png', 'aero_semidisc'),
+    ('aero_slot.png', 'aero_slot'),
+    ('aero_text.png', 'aero_text'),
+    ('graylight12.png', 'graylight12'),
+    ('redlight12.png', 'redlight12'),
+    ('greenlight12.png', 'greenlight12'),
+    ('yellowlight12.png', 'yellowlight12'),
+    ('bluelight12.png', 'bluelight12'),
+    ('active_static.png', 'active_static'),
+    ('active_2_static.png', 'active_2_static'),
+    ('active_3_static.png', 'active_3_static'),
+    ('active_4_static.png', 'active_4_static'),
+    ('active_5_static.png', 'active_5_static'),
+]
+
+REMAINING_ACTIONS_SVG_NAMES = [
+    ('code.png', 'code'),
+    ('copper_pour.png', 'copper_pour'),
+    ('copy_geo.png', 'copy_geo'),
+    ('defaults.png', 'defaults'),
+    ('eraser26.png', 'eraser26'),
+    ('export.png', 'export'),
+    ('flipx.png', 'flipx'),
+    ('flipy.png', 'flipy'),
+    ('folder32_bis.png', 'folder32_bis'),
+    ('grid18_status.png', 'grid18_status'),
+    ('grid32_menu.png', 'grid32_menu'),
+    ('import.png', 'import'),
+    ('move32_bis.png', 'move32_bis'),
+    ('pref.png', 'pref'),
+    ('recent_files.png', 'recent_files'),
+    ('restore_layout.png', 'restore_layout'),
+    ('rotate.png', 'rotate'),
+    ('save_as.png', 'save_as'),
+    ('save_as_red.png', 'save_as_red'),
+    ('script14.png', 'script14'),
+    ('select_all.png', 'select_all'),
+    ('skewX.png', 'skewX'),
+    ('skewY.png', 'skewY'),
+    ('slot26.png', 'slot26'),
+    ('slot_array26.png', 'slot_array26'),
+    ('transform.png', 'transform'),
+    ('warning.png', 'warning'),
+]
+
+REMAINING_SVG_NAMES = REMAINING_OBJECTS_SVG_NAMES + REMAINING_ACTIONS_SVG_NAMES
+
 
 class TestEditorControlsSvgBatch:
     def test_editor_controls_names_resolve_to_svg_not_legacy_raster(self, qapp):
@@ -670,5 +738,55 @@ class TestEditorControlsSvgBatch:
             assert 'url(http' not in lower, name
             assert 'xlink:href' not in lower, name
             assert 'image href' not in lower, name
+            tokens = set(var_re.findall(text))
+            assert len(tokens) >= 2, (name, sorted(tokens))
+
+
+class TestRemainingWorkbenchSvgBatch:
+    def test_remaining_names_resolve_to_svg_not_legacy_raster(self, qapp):
+        resolver = _real_resolver()
+        raster_only = IconThemeResolver(
+            icons_dir=str(REPO_ROOT / 'assets' / 'icons_missing'),
+            light_resources=str(REPO_ROOT / 'assets' / 'resources'),
+            dark_resources=str(REPO_ROOT / 'assets' / 'resources' / 'dark_resources'))
+        for legacy, name in REMAINING_SVG_NAMES:
+            assert normalize_icon_name(legacy) == name, legacy
+            svg_path = resolver.resolve_svg_path(legacy)
+            assert svg_path is not None, legacy
+            assert svg_path == REPO_ROOT / 'assets' / 'icons' / f'{name}.svg'
+            icon = resolver.icon(legacy, theme='light', size=32)
+            assert not icon.isNull(), legacy
+            legacy_icon = raster_only.icon(legacy, theme='light', size=32)
+            cmp_size = 32
+            if legacy_icon.isNull():
+                legacy_icon = raster_only.icon(legacy, theme='light', size=16)
+                cmp_size = 16
+            if not legacy_icon.isNull():
+                svg_img = resolver.icon(legacy, theme='light', size=cmp_size).pixmap(
+                    QtCore.QSize(cmp_size, cmp_size)).toImage()
+                legacy_img = legacy_icon.pixmap(QtCore.QSize(cmp_size, cmp_size)).toImage()
+                assert svg_img != legacy_img, f'{legacy}: resolved to legacy raster instead of SVG'
+
+    def test_remaining_svg_files_meet_contract(self):
+        var_re = re.compile(r'var\(--([a-z0-9_-]+)\)')
+        for _legacy, name in REMAINING_SVG_NAMES:
+            path = REPO_ROOT / 'assets' / 'icons' / f'{name}.svg'
+            assert path.is_file(), name
+            assert name not in ('app', 'flatcam_icon'), name  # S7: brand artwork stays raster
+            text = path.read_text(encoding='utf-8')
+            # <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"> without width/height
+            first_tag = text.split('>', 1)[0].lower()
+            assert 'xmlns="http://www.w3.org/2000/svg"' in first_tag, name
+            assert 'viewbox="0 0 24 24"' in first_tag, name
+            assert 'width=' not in first_tag, name
+            assert 'height=' not in first_tag, name
+            # no gradients or external refs
+            lower = text.lower()
+            assert '<lineargradient' not in lower, name
+            assert '<radialgradient' not in lower, name
+            assert 'url(http' not in lower, name
+            assert 'xlink:href' not in lower, name
+            assert 'image href' not in lower, name
+            # at least two distinct var(--...) references
             tokens = set(var_re.findall(text))
             assert len(tokens) >= 2, (name, sorted(tokens))
