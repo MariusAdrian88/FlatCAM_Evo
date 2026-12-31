@@ -484,6 +484,67 @@ class TestCadPatternsSvgBatch5:
             tokens = set(var_re.findall(text))
             assert len(tokens) >= 2, (name, sorted(tokens))
 
+VIEW_EXPORT_SVG_NAMES = [
+    'grid', 'grid_lines', 'zoom_in', 'zoom_out', 'zoom_fit',
+    'zoom-fit-page-', 'zoom-fit-width-', 'fscreen', 'image', 'image_import',
+    'pdf', 'pdf_fit_page', 'pdf_fit_width', 'pdf_link', 'pdf_print',
+    'pdf_print_preview', 'printer', 'printer-', 'page-setup-', 'svg', 'dxf',
+    'odb', 'text', 'pointer', 'markarea', 'deselect_all', 'disable', 'apply',
+    'apply_red',
+]
+
+
+class TestViewExportSvgBatch7:
+    def test_view_export_names_resolve_to_svg_not_legacy_raster(self, qapp):
+        resolver = _real_resolver()
+        raster_only = IconThemeResolver(
+            icons_dir=str(REPO_ROOT / 'assets' / 'icons_missing'),
+            light_resources=str(REPO_ROOT / 'assets' / 'resources'),
+            dark_resources=str(REPO_ROOT / 'assets' / 'resources' / 'dark_resources'))
+        for name in VIEW_EXPORT_SVG_NAMES:
+            svg_path = resolver.resolve_svg_path(name)
+            assert svg_path is not None, name
+            assert svg_path == REPO_ROOT / 'assets' / 'icons' / f'{name}.svg'
+            icon = resolver.icon(name, theme='light', size=32)
+            assert not icon.isNull(), name
+            legacy = raster_only.icon(name, theme='light', size=32)
+            cmp_size = 32
+            if legacy.isNull():
+                legacy = raster_only.icon(name, theme='light', size=16)
+                cmp_size = 16
+            if not legacy.isNull():
+                svg_img = resolver.icon(name, theme='light', size=cmp_size).pixmap(
+                    QtCore.QSize(cmp_size, cmp_size)).toImage()
+                legacy_img = legacy.pixmap(QtCore.QSize(cmp_size, cmp_size)).toImage()
+                assert svg_img != legacy_img, f'{name}: resolved to legacy raster instead of SVG'
+
+    def test_view_export_svg_files_meet_contract(self):
+        var_re = re.compile(r'var\(--([a-z0-9_-]+)\)')
+        for name in VIEW_EXPORT_SVG_NAMES:
+            path = REPO_ROOT / 'assets' / 'icons' / f'{name}.svg'
+            assert path.is_file(), name
+            text = path.read_text(encoding='utf-8')
+            first_tag = text.split('>', 1)[0].lower()
+            assert 'xmlns="http://www.w3.org/2000/svg"' in first_tag, name
+            assert 'viewbox="0 0 24 24"' in first_tag, name
+            assert 'width=' not in first_tag, name
+            assert 'height=' not in first_tag, name
+            lower = text.lower()
+            assert '<lineargradient' not in lower, name
+            assert '<radialgradient' not in lower, name
+            assert 'url(http' not in lower, name
+            assert 'xlink:href' not in lower, name
+            assert 'image href' not in lower, name
+            tokens = set(var_re.findall(text))
+            assert len(tokens) >= 2, (name, sorted(tokens))
+
+    def test_resolver_palette_exposes_danger_for_both_themes(self):
+        for palette in (light_style_sheet.ICON_PALETTE,
+                        dark_style_sheet.ICON_PALETTE):
+            assert 'danger' in palette
+            assert palette['danger'].startswith('#')
+
+
 CNC_PLOT_SVG_NAMES = [
     'cnc', 'iso_', 'drilling_tool', 'ncc', 'photo_carving', 'etch_', 'film',
     'replot', 'clear_plot', 'preview', 'view', 'hud', 'hud_',

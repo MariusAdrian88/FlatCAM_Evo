@@ -43,6 +43,7 @@ Available tokens (single source of truth in `appGUI/themes/*_style_sheet.py`):
 | `surface` | App surface/background. |
 | `muted` | Muted/disabled tone. |
 | `border` | Border/separator tone. |
+| `danger` | Semantic red variant (approved for the `apply_red` icon; not a stylesheet literal). |
 
 Example:
 

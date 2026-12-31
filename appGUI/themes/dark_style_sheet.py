@@ -9,6 +9,7 @@ ICON_PALETTE = {
     'surface': '#202124',  # widget background (stylesheet: rgba(32.000, 33.000, 36.000, 1.000))
     'muted': '#697177',    # disabled text (stylesheet: rgba(105.000, 113.000, 119.000, 1.000))
     'border': '#3f4042',   # borders/separators (stylesheet: rgba(63.000, 64.000, 66.000, 1.000))
+    'danger': '#f28b82',   # approved semantic red variant for the apply_red icon; not a stylesheet literal
 }
 
 D_STYLE_SHEET = """

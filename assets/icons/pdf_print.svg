@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <path d="M7 2.5h7l3 3v4H7a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z" fill="var(--tint)" stroke="var(--ink)" stroke-width="1.1" stroke-linejoin="round"/>
+  <path d="M14 2.5v3h3" fill="var(--paper)" stroke="var(--ink)" stroke-width="0.9" stroke-linejoin="round"/>
+  <text x="11.5" y="8.2" font-family="Arial,'DejaVu Sans',sans-serif" font-size="2.8" font-weight="700" fill="var(--accent2)" text-anchor="middle">PDF</text>
+  <path d="M6 11h12a1.5 1.5 0 0 1 1.5 1.5V17H4.5v-4.5A1.5 1.5 0 0 1 6 11z" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.1" stroke-linejoin="round"/>
+  <rect x="7.5" y="15" width="9" height="5.5" rx="0.8" fill="var(--tint)" stroke="var(--ink)" stroke-width="1"/>
+  <path d="M9.5 17.2h5M9.5 19h3" stroke="var(--accent)" stroke-width="0.85" stroke-linecap="round"/>
+  <circle cx="16.8" cy="12.8" r="0.6" fill="var(--accent)"/>
+</svg>

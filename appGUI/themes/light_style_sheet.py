@@ -10,6 +10,7 @@ ICON_PALETTE = {
     'surface': '#f8f9fa',  # widget background (stylesheet: "background: #f8f9fa")
     'muted': '#babdc2',    # disabled text (stylesheet: "color: #babdc2")
     'border': '#dadce0',   # borders/separators (stylesheet: "border: 1px solid #dadce0")
+    'danger': '#d93025',   # approved semantic red variant for the apply_red icon; not a stylesheet literal
 }
 
 L_STYLE_SHEET = """
