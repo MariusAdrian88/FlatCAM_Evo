@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="8" fill="var(--tint)" stroke="var(--ink)" stroke-width="1.2"/>
+  <ellipse cx="12" cy="12" rx="3.5" ry="8" fill="none" stroke="var(--accent2)" stroke-width="1.1"/>
+  <path d="M4 12h16M5.2 7.5h13.6M5.2 16.5h13.6" stroke="var(--ink)" stroke-width="0.9" stroke-linecap="round"/>
+  <path d="M12 4v16" stroke="var(--accent)" stroke-width="1" stroke-linecap="round"/>
+</svg>
