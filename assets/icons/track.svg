@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <path d="M5 18 5 11Q5 8 8 8h8q3 0 3-3" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round"/>
+  <circle cx="5" cy="18" r="2.2" fill="var(--accent2)" stroke="var(--ink)" stroke-width="1"/>
+  <circle cx="19" cy="5" r="2.2" fill="var(--accent2)" stroke="var(--ink)" stroke-width="1"/>
+  <circle cx="5" cy="18" r="0.8" fill="var(--paper)"/>
+  <circle cx="19" cy="5" r="0.8" fill="var(--paper)"/>
+</svg>

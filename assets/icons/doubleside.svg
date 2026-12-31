@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <path d="M4 7h12v4H4z" fill="var(--accent2)" stroke="var(--ink)" stroke-width="1.1" stroke-linejoin="round"/>
+  <path d="M8 13h12v4H8z" fill="var(--tint)" stroke="var(--ink)" stroke-width="1.1" stroke-linejoin="round"/>
+  <path d="M7 11l2 2M12 11l2 2" stroke="var(--accent)" stroke-width="1" stroke-linecap="round"/>
+  <path d="M6.5 13.5 8 12M11.5 13.5 13 12" stroke="var(--accent)" stroke-width="1" stroke-linecap="round"/>
+  <circle cx="7" cy="9" r="0.8" fill="var(--paper)"/>
+  <circle cx="17" cy="15" r="0.8" fill="var(--paper)"/>
+</svg>
