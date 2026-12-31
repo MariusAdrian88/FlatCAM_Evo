@@ -71,7 +71,7 @@ class PanelizeUI:
 
         self.type_obj_combo = FCComboBox()
         self.type_obj_combo.addItems([_("Gerber"), _("Excellon"), _("Geometry")])
-        self.type_obj_combo.setItemIcon(0, icon_or_legacy(self.app, 'flatcam_icon', 16, '/flatcam_icon16.png'))
+        self.type_obj_combo.setItemIcon(0, QtGui.QIcon(self.app.resource_location + "/flatcam_icon16.png"))
         self.type_obj_combo.setItemIcon(1, icon_or_legacy(self.app, 'drill', 16, '/drill16.png'))
         self.type_obj_combo.setItemIcon(2, icon_or_legacy(self.app, 'geometry', 16, '/geometry16.png'))
 
@@ -125,7 +125,7 @@ class PanelizeUI:
 
         # we get rid of item1 ("Excellon") as it is not suitable for use as a "box" for panelizing
         # self.type_box_combo.view().setRowHidden(1, True)
-        self.type_box_combo.setItemIcon(0, icon_or_legacy(self.app, 'flatcam_icon', 16, '/flatcam_icon16.png'))
+        self.type_box_combo.setItemIcon(0, QtGui.QIcon(self.app.resource_location + "/flatcam_icon16.png"))
         self.type_box_combo.setItemIcon(1, icon_or_legacy(self.app, 'geometry', 16, '/geometry16.png'))
 
         self.type_box_combo_label = FCLabel('%s:' % _("Box Type"))

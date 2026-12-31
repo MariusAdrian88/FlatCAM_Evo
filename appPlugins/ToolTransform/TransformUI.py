@@ -100,7 +100,7 @@ class TransformUI:
         self.type_obj_combo.addItem(_("Excellon"))
         self.type_obj_combo.addItem(_("Geometry"))
 
-        self.type_obj_combo.setItemIcon(0, icon_or_legacy(self.app, 'flatcam_icon', 16, '/flatcam_icon16.png'))
+        self.type_obj_combo.setItemIcon(0, QtGui.QIcon(self.app.resource_location + "/flatcam_icon16.png"))
         self.type_obj_combo.setItemIcon(1, icon_or_legacy(self.app, 'drill', 16, '/drill16.png'))
         self.type_obj_combo.setItemIcon(2, icon_or_legacy(self.app, 'geometry', 16, '/geometry16.png'))
 

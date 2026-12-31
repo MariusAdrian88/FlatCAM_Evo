@@ -113,10 +113,7 @@ class AppUIActions(QtCore.QObject):
                 self.resize(600, 200)
 
                 logo = FCLabel()
-                get_icon = getattr(self.app, 'get_icon', None)
-                icon = get_icon('app', 256) if callable(get_icon) else None
-                icon = icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app256.png')
-                logo.setPixmap(icon.pixmap(256, 256))
+                logo.setPixmap(QtGui.QPixmap(self.app.resource_location + '/app256.png'))
 
                 title_text = _("PCB Manufacturing files Viewer/Editor with Plugins")
                 development_label = _("Development")
@@ -559,9 +556,7 @@ class AppUIActions(QtCore.QObject):
                 "If you can't get any informations about the application\n"
                 "use the YouTube channel link from the Help menu.")
         msgbox.setWindowTitle(title)  # taskbar still shows it
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('app', 128) if callable(get_icon) else None
-        msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app128.png'))
+        msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
         msgbox.setText('<b>%s</b>\n\n' % title)
         msgbox.setInformativeText(txt)
 
@@ -700,9 +695,7 @@ class AppUIActions(QtCore.QObject):
                     txt = _("Adding Tool works only when Advanced is checked.\n"
                             "Go to Preferences -> General - Show Advanced Options.")
                     msgbox.setWindowTitle(title)  # taskbar still shows it
-                    get_icon = getattr(self.app, 'get_icon', None)
-                    _ic = get_icon('app', 128) if callable(get_icon) else None
-                    msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app128.png'))
+                    msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
                     msgbox.setText('<b>%s</b>' % title)
                     msgbox.setInformativeText(txt)
                     msgbox.setIconPixmap(QtGui.QPixmap(self.app.resource_location + '/warning.png'))

@@ -1781,7 +1781,7 @@ class MainGUI(QtWidgets.QMainWindow):
         # the Messages dock is the home dock of the lower group: it is the front tab by default, on show
         # and after a saved layout is regrouped; the TCL Shell and the System Shell are tabs of the group
         self.messages_dock = FCDock(_("Messages"))     # DockTabs sets its close: back to the bottom, never hidden
-        self.messages_dock.setWindowIcon(self._get_icon('app', 24))
+        self.messages_dock.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app24.png'))
         self.messages_dock.setObjectName('Messages_DockWidget')
         self.messages_dock.setAllowedAreas(QtCore.Qt.DockWidgetArea.AllDockWidgetAreas)
         # the close moves a dock back to the bottom; only the Toggle Shell action hides the whole group
@@ -1804,16 +1804,16 @@ class MainGUI(QtWidgets.QMainWindow):
         self.messages.bind(self.messages_dock)
         # the Tcl shell widget is set into this dock when the shell is created (FCShell)
         self.shell_dock = self.dock_tabs.add("Shell_DockWidget", _("TCL Shell"), QtWidgets.QWidget())
-        self.shell_dock.setWindowIcon(self._get_icon('app', 24))
+        self.shell_dock.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app24.png'))
         from appPlugins.ToolShell.SystemShellPage import SystemShellPage
         self.system_shell_page = SystemShellPage(self.app)
         self.system_shell_dock = self.dock_tabs.add("SystemShell_DockWidget", _("System Shell"), self.system_shell_page)
         self.system_shell_page.bind(self.system_shell_dock)
-        self.system_shell_dock.setWindowIcon(self._get_icon('app', 24))
+        self.system_shell_dock.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app24.png'))
 
         # ####################### GRBL Console DOCK ##############################
         self.grbl_console_dock = FCDock(_("G-code Sender"), close_callback=self.on_grbl_console_closed)
-        self.grbl_console_dock.setWindowIcon(self._get_icon('app', 24))
+        self.grbl_console_dock.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app24.png'))
         self.grbl_console_dock.setObjectName('GrblConsole_DockWidget')
         self.grbl_console_dock.setAllowedAreas(QtCore.Qt.DockWidgetArea.AllDockWidgetAreas)
         self.grbl_console_dock.setFeatures(
@@ -2196,11 +2196,13 @@ class MainGUI(QtWidgets.QMainWindow):
         # ########################## SET GUI Elements # ##########################
         # ########################################################################
         self.app_icon = QtGui.QIcon()
-        for _size in (16, 24, 32, 48, 64, 128, 256):
-            _icon = self._get_icon('app', _size)
-            _pix = _icon.pixmap(_size, _size)
-            if not _pix.isNull():
-                self.app_icon.addPixmap(_pix)
+        self.app_icon.addFile(self.app.resource_location + '/app16.png', QtCore.QSize(16, 16))
+        self.app_icon.addFile(self.app.resource_location + '/app24.png', QtCore.QSize(24, 24))
+        self.app_icon.addFile(self.app.resource_location + '/app32.png', QtCore.QSize(32, 32))
+        self.app_icon.addFile(self.app.resource_location + '/app48.png', QtCore.QSize(48, 48))
+        self.app_icon.addFile(self.app.resource_location + '/app64.png', QtCore.QSize(64, 64))
+        self.app_icon.addFile(self.app.resource_location + '/app128.png', QtCore.QSize(128, 128))
+        self.app_icon.addFile(self.app.resource_location + '/app256.png', QtCore.QSize(256, 256))
         self.setWindowIcon(self.app_icon)
 
         self.build_titlebar()
@@ -2654,7 +2656,7 @@ class MainGUI(QtWidgets.QMainWindow):
             title = _("Clear GUI Settings")
             txt = _("Are you sure you want to delete the GUI Settings? \n")
             msgbox.setWindowTitle(title)  # taskbar still shows it
-            msgbox.setWindowIcon(self._get_icon('app', 128))
+            msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
             msgbox.setText('<b>%s</b>' % title)
             msgbox.setInformativeText(txt)
             msgbox.setIconPixmap(icon_or_legacy(self.app, 'trash', 32, '/trash32.png').pixmap(32, 32))

@@ -1470,7 +1470,7 @@ class App(QtCore.QObject):
         self.trayIcon = None
         if app_option(self, 'global_systray_icon') and not self.headless:
             self.trayIcon = AppSystemTray(app=self,
-                                          icon=_icon_or_legacy(self, 'app', 32, '/app32.png'),
+                                          icon=QtGui.QIcon(self.resource_location + '/app32.png'),
                                           parent=self.parent_w)
 
         # ############################################ SETUP RECENT ITEMS ###########################################
@@ -2192,7 +2192,7 @@ class App(QtCore.QObject):
         msgbox = FCMessageBox(parent=self.ui)
         title = _("Run TCL script")
         msgbox.setWindowTitle(title)  # taskbar still shows it
-        msgbox.setWindowIcon(_icon_or_legacy(self, 'app', 128, '/app128.png'))
+        msgbox.setWindowIcon(QtGui.QIcon(self.resource_location + '/app128.png'))
         msgbox.setText('<b>%s</b>' % _("Run this script?"))
         # rich text with the path escaped: a file name with < > & in it (possible on Linux) is shown as it is
         msgbox.setInformativeText('<p>%s</p><p>%s</p>' % (
@@ -2215,7 +2215,7 @@ class App(QtCore.QObject):
                     'panel': _("Close the GCode sender panel?")}[reason]
         msgbox = QtWidgets.QMessageBox(self.ui)
         msgbox.setWindowTitle(_("Machine connected"))
-        msgbox.setWindowIcon(_icon_or_legacy(self, 'app', 128, '/app128.png'))
+        msgbox.setWindowIcon(QtGui.QIcon(self.resource_location + '/app128.png'))
         msgbox.setText('<b>%s</b>' % _("A machine is connected to the GCode sender."))
         msgbox.setInformativeText(question)
         msgbox.setIcon(QtWidgets.QMessageBox.Icon.Warning)
@@ -3020,7 +3020,7 @@ class App(QtCore.QObject):
             title = _("Exit Editor")
             txt = _("Do you want to save the changes?")
             msgbox.setWindowTitle(title)  # taskbar still shows it
-            msgbox.setWindowIcon(_icon_or_legacy(self, 'app', 128, '/app128.png'))
+            msgbox.setWindowIcon(QtGui.QIcon(self.resource_location + '/app128.png'))
             msgbox.setText('<b>%s</b>' % title)
             msgbox.setInformativeText(txt)
             msgbox.setIconPixmap(QtGui.QPixmap(self.resource_location + '/save_as.png'))

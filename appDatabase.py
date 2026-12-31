@@ -3564,10 +3564,7 @@ class ToolsDB2(QtWidgets.QWidget):
         msgbox = FCMessageBox(parent=self.app_ui)
         title = _("Save Tools Database")
         msgbox.setWindowTitle(title)
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('app', 128) if callable(get_icon) else None
-        msgbox.setWindowIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app128.png'))
+        msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
         msgbox.setText('<b>%s</b>' % title)
         msgbox.setInformativeText(_("One or more Tools are edited.\nDo you want to save?"))
         msgbox.setIconPixmap(QtGui.QPixmap(self.app.resource_location + '/save_as.png'))

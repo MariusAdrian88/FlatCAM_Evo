@@ -1039,10 +1039,7 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
         msgbox = FCMessageBox(parent=self.app.ui)
         title = _("GCode Editor")
         msgbox.setWindowTitle(title)  # taskbar still shows it
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('app', 128) if callable(get_icon) else None
-        msgbox.setWindowIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app128.png'))
+        msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
         msgbox.setText('<b>%s</b>' % title)
         msgbox.setInformativeText(_("The G-code was changed in the GCode Editor.\n"
                                     "Making it again discards these changes.\n\n"

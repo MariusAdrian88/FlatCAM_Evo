@@ -55,8 +55,7 @@ def welcome_entries(app):
               '.gbr .ger .gtl .gbl .gts .gbs .gtp .gbp .gto .gbo .gm1 .gml .gm3 .gko .cmp .sol '
               '.stc .sts .plc .pls .crc .crs .tsm .bsm .ly2 .ly15 .dim .mil .grb .top .bot .smt '
               '.smb .sst .ssb .spt .spb .pho .gdo .art .gbd .outline .gdl .gme', _('Gerber object'),
-              _('Open PCB artwork, or create a blank Gerber object.'),
-              icon_name='flatcam_icon', icon_size=16),
+              _('Open PCB artwork, or create a blank Gerber object.'), 'flatcam_icon16.png'),
         entry('excellon', _('Excellon'), '.drl .txt .xln .drd .tap .exc .ncd .xnc', _('Excellon object'),
               _('Open drilling data, or create a blank Excellon object.'), icon_name='drill', icon_size=16),
         dict(imports['odb'], title=_('ODB++'), icon_name='odb', icon_size=64),
@@ -211,9 +210,7 @@ class WelcomeDialog(QtWidgets.QDialog):
         super().__init__(None, QtCore.Qt.WindowType.Window | QtCore.Qt.WindowType.FramelessWindowHint)
         self.app = app
         self.setWindowTitle(_('Welcome to FlatCAM Evo'))
-        get_icon = getattr(app, 'get_icon', None)
-        icon = get_icon('app', 256) if callable(get_icon) else None
-        self.setWindowIcon(getattr(app.ui, 'app_icon', icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(app.resource_location + '/app256.png')))
+        self.setWindowIcon(getattr(app.ui, 'app_icon', QtGui.QIcon(app.resource_location + '/app256.png')))
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_QuitOnClose, False)
         self.setObjectName('welcome_dialog')
         self.apply_theme()
@@ -943,10 +940,7 @@ class WelcomeDialog(QtWidgets.QDialog):
             self.brand_label.setStyleSheet('font-size: 29px;' if compact else '')
             logo_size = 65 if compact else 86
             self.logo_label.setFixedSize(logo_size, logo_size)
-            get_icon = getattr(self.app, 'get_icon', None)
-            icon = get_icon('app', 256) if callable(get_icon) else None
-            icon = icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app256.png')
-            self.logo_label.setPixmap(icon.pixmap(
+            self.logo_label.setPixmap(QtGui.QIcon(self.app.resource_location + '/app256.png').pixmap(
                 QtCore.QSize(logo_size, logo_size), self.devicePixelRatioF()))
 
     def resizeEvent(self, event):

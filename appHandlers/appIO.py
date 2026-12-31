@@ -1430,9 +1430,7 @@ class appIO(QtCore.QObject):
             msg = _("Only Gerber, Excellon and Geometry objects can be exported as an image.")
             msgbox = FCMessageBox(parent=self.app.ui)
             msgbox.setWindowTitle(msg)  # taskbar still shows it
-            get_icon = getattr(self.app, 'get_icon', None)
-            _ic = get_icon('app', 128) if callable(get_icon) else None
-            msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app128.png'))
+            msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
 
             msgbox.setInformativeText(msg)
             msgbox.setIconPixmap(QtGui.QPixmap(self.app.resource_location + '/waning.png'))
@@ -1508,9 +1506,7 @@ class appIO(QtCore.QObject):
             msg = _("Only Geometry, Gerber and CNCJob objects can be used.")
             msgbox = FCMessageBox(parent=self.app.ui)
             msgbox.setWindowTitle(msg)  # taskbar still shows it
-            get_icon = getattr(self.app, 'get_icon', None)
-            _ic = get_icon('app', 128) if callable(get_icon) else None
-            msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app128.png'))
+            msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
 
             msgbox.setInformativeText(msg)
             msgbox.setIconPixmap(QtGui.QPixmap(self.app.resource_location + '/waning.png'))
@@ -1847,9 +1843,7 @@ class appIO(QtCore.QObject):
             msg = _("Only Gerber, Excellon, Geometry and CNCJob objects can be exported as DXF.")
             msgbox = FCMessageBox(parent=self.app.ui)
             msgbox.setWindowTitle(msg)  # taskbar still shows it
-            get_icon = getattr(self.app, 'get_icon', None)
-            _ic = get_icon('app', 128) if callable(get_icon) else None
-            msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app128.png'))
+            msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
 
             msgbox.setInformativeText(msg)
             msgbox.setIconPixmap(QtGui.QPixmap(self.app.resource_location + '/waning.png'))
@@ -4569,9 +4563,7 @@ class appIO(QtCore.QObject):
                         "It may not load correctly.\n\n"
                         "Do you want to continue?")
                 msgbox.setWindowTitle(title)
-                get_icon = getattr(self.app, 'get_icon', None)
-                _ic = get_icon('app', 128) if callable(get_icon) else None
-                msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app128.png'))
+                msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
                 msgbox.setText('<b>%s</b>' % title)
                 msgbox.setInformativeText(txt)
                 msgbox.setIcon(QtWidgets.QMessageBox.Icon.Question)

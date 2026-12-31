@@ -591,9 +591,7 @@ class PreferencesWindow(QtWidgets.QWidget):
         msgbox = FCMessageBox(parent=self)
         title = _("Restore Defaults")
         msgbox.setWindowTitle(title)
-        get_icon = getattr(self.app, 'get_icon', None)
-        icon = get_icon('app', 128) if callable(get_icon) else None
-        msgbox.setWindowIcon(icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app128.png'))
+        msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
         msgbox.setText('<b>%s</b>' % title)
         msgbox.setInformativeText(_("Are you sure you want to continue?"))
         msgbox.setIcon(QtWidgets.QMessageBox.Icon.Question)

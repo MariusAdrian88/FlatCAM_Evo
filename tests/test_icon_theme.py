@@ -201,7 +201,7 @@ class TestAppGetIcon:
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 CORE_SVG_NAMES = [
-    'app', 'project', 'open_gerber', 'open_excellon', 'new_file_geo', 'delete',
+    'project', 'open_gerber', 'open_excellon', 'new_file_geo', 'delete',
     'settings', 'undo', 'redo',
     'iso',
     'drill', 'milling_tool',
@@ -209,7 +209,7 @@ CORE_SVG_NAMES = [
 ]
 
 CORE_SVG_NAMES_BATCH2 = [
-    'flatcam_icon', 'workspace', 'folder', 'file', 'floppy',
+    'workspace', 'folder', 'file', 'floppy',
     'new_file_grb', 'new_file_exc', 'open_script', 'script', 'script_new',
     'import_pcb',
     'project_export_dxf', 'project_export_excellon', 'project_export_gerber',
@@ -272,6 +272,24 @@ class TestCoreSvgBatch1:
         assert resolver.resolve_svg_path('help16') is None
         icon = resolver.icon('help16', theme='light', size=32)
         assert not icon.isNull()
+
+    def test_brand_icons_app_and_flatcam_icon_stay_legacy_raster(self, qapp):
+        # The human decided these two names are the app's original logo artwork:
+        # the theme must not ship an SVG for them, and the resolver must keep
+        # loading the legacy rasters under assets/resources/.
+        resolver = _real_resolver()
+        raster_only = IconThemeResolver(
+            icons_dir=str(REPO_ROOT / 'assets' / 'icons_missing'),
+            light_resources=str(REPO_ROOT / 'assets' / 'resources'),
+            dark_resources=str(REPO_ROOT / 'assets' / 'resources' / 'dark_resources'))
+        for name in ('app', 'flatcam_icon'):
+            assert resolver.resolve_svg_path(name) is None, name
+            icon = resolver.icon(name, theme='light', size=32)
+            assert not icon.isNull(), name
+            raster = raster_only.icon(name, theme='light', size=32)
+            assert not raster.isNull(), name
+            assert icon.pixmap(QtCore.QSize(32, 32)).toImage() == raster.pixmap(
+                QtCore.QSize(32, 32)).toImage(), name
 
     def test_core_svg_files_meet_contract(self):
         var_re = re.compile(r'var\(--([a-z0-9_-]+)\)')

@@ -1131,9 +1131,7 @@ class AppObjectOps(QtCore.QObject):
                 txt = _("Are you sure you want to permanently delete\n"
                         "the selected objects?")
                 msgbox.setWindowTitle(title)
-                get_icon = getattr(self.app, 'get_icon', None)
-                _ic = get_icon('app', 128) if callable(get_icon) else None
-                msgbox.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app128.png'))
+                msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
                 msgbox.setText('<b>%s</b>' % title)
                 msgbox.setInformativeText(txt)
                 get_icon = getattr(self.app, 'get_icon', None)

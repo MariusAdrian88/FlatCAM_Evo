@@ -126,11 +126,7 @@ def on_language_apply_click(app, restart=False):
         txt = '%s %s?' % (_("Are you sure do you want to change the current language to"), name.capitalize())
         msgbox.setWindowTitle('%s ...' % _("Apply Language"))  # taskbar still shows it
         get_icon = getattr(app, 'get_icon', None)
-        _ic = get_icon('app', 128) if callable(get_icon) else None
-        # Tolerate a monkeypatched QtGui.QIcon (tests replace it with a Mock()): isinstance()
-        # raises TypeError on a non-type, so only check real types -- anything else is not a usable icon.
-        _icon_ok = isinstance(QtGui.QIcon, type) and isinstance(_ic, QtGui.QIcon)
-        msgbox.setWindowIcon(_ic if _icon_ok else QtGui.QIcon(resource_loc + '/app128.png'))
+        msgbox.setWindowIcon(QtGui.QIcon(resource_loc + '/app128.png'))
         msgbox.setText('<b>%s</b>' % title)
         msgbox.setInformativeText(txt)
         _lang = get_icon('language', 32) if callable(get_icon) else None
@@ -356,12 +352,7 @@ def _restart_steps(app):
         title = _("The setting will be applied at the next application start.")
         txt = _("The user does not have admin rights or UAC issues.")
         msgbox.setWindowTitle('%s ...' % _("Restart"))  # taskbar still shows it
-        get_icon = getattr(app, 'get_icon', None)
-        _ic = get_icon('app', 128) if callable(get_icon) else None
-        # Tolerate a monkeypatched QtGui.QIcon (tests replace it with a Mock()): isinstance()
-        # raises TypeError on a non-type, so only check real types -- anything else is not a usable icon.
-        _icon_ok = isinstance(QtGui.QIcon, type) and isinstance(_ic, QtGui.QIcon)
-        msgbox.setWindowIcon(_ic if _icon_ok else QtGui.QIcon(resource_loc + '/app128.png'))
+        msgbox.setWindowIcon(QtGui.QIcon(resource_loc + '/app128.png'))
         msgbox.setText('<b>%s</b>' % title)
         msgbox.setInformativeText(txt)
         msgbox.setIcon(QtWidgets.QMessageBox.Icon.Critical)

@@ -69,7 +69,7 @@ class ImageUI:
         )
         self.tf_type_obj_combo = FCComboBox()
         self.tf_type_obj_combo.addItems([_("Gerber"), _("Geometry")])
-        self.tf_type_obj_combo.setItemIcon(0, icon_or_legacy(self.app, 'flatcam_icon', 16, '/flatcam_icon16.png'))
+        self.tf_type_obj_combo.setItemIcon(0, QtGui.QIcon(self.app.resource_location + "/flatcam_icon16.png"))
         self.tf_type_obj_combo.setItemIcon(1, icon_or_legacy(self.app, 'geometry', 16, '/geometry16.png'))
         par_grid.addWidget(self.tf_type_obj_combo_label, 0, 0)
         par_grid.addWidget(self.tf_type_obj_combo, 0, 1, 1, 2)

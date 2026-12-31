@@ -5901,10 +5901,7 @@ class AppExcEditorUI:
         self.ui_vertical_lay.addLayout(self.title_box)
 
         # Page Title
-        get_icon = getattr(self.app, 'get_icon', None)
-        icon = get_icon('app', 32) if callable(get_icon) else None
-        icon = icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/app32.png')
-        pixmap = icon.pixmap(32, 32)
+        pixmap = QtGui.QPixmap(self.app.resource_location + '/app32.png')
         self.icon = FCLabel()
         self.icon.setPixmap(pixmap)
 

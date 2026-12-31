@@ -64,8 +64,6 @@ class ObjectUI(QtWidgets.QWidget):
         layout.addLayout(self.title_box)
 
         # ## Page Title icon
-        if icon_name is None and icon_file == 'assets/resources/app32.png':
-            icon_name, icon_size = 'app', 32
         if icon_name is not None:
             pixmap = self._get_icon(icon_name, icon_size).pixmap(icon_size, icon_size)
         else:
@@ -1473,7 +1471,7 @@ class CNCObjectUI(ObjectUI):
 
         # Open the job in the sender; opening does not start machine motion.
         self.grbl_sender_button = FCButton(_('Open in G-code Sender'), bold=True)
-        self.grbl_sender_button.setIcon(self._get_icon('app', 24))
+        self.grbl_sender_button.setIcon(QtGui.QIcon(self.app.resource_location + '/app24.png'))
         self.grbl_sender_button.setToolTip(
             _("Open this CNCJob in the G-code Sender. Review the program and connect a controller before starting.")
         )

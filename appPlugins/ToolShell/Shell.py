@@ -21,7 +21,6 @@ import tclCommands
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -64,10 +63,9 @@ class FCShell(TermWidget):
         self.init_tcl()
 
         app_icon = QtGui.QIcon()
-        for _size in (16, 24, 32):
-            _pix = icon_or_legacy(self.app, 'app', _size, '/app%d.png' % _size).pixmap(_size, _size)
-            if not _pix.isNull():
-                app_icon.addPixmap(_pix)
+        app_icon.addFile(self.app.resource_location + '/app16.png', QtCore.QSize(16, 16))
+        app_icon.addFile(self.app.resource_location + '/app24.png', QtCore.QSize(24, 24))
+        app_icon.addFile(self.app.resource_location + '/app32.png', QtCore.QSize(32, 32))
 
         self.setWindowIcon(app_icon)
         self.setWindowTitle(_("FlatCAM Evo Shell"))

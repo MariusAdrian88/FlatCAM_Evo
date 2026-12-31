@@ -78,7 +78,7 @@ class ToolsTransformPrefGroupUI(OptionsGroupUI):
         self.type_obj_combo.addItem(_("Excellon"))
         self.type_obj_combo.addItem(_("Geometry"))
 
-        self.type_obj_combo.setItemIcon(0, icon_or_legacy(self.app, 'flatcam_icon', 16, '/flatcam_icon16.png'))
+        self.type_obj_combo.setItemIcon(0, QtGui.QIcon(self.app.resource_location + "/flatcam_icon16.png"))
         get_icon = getattr(self.app, 'get_icon', None)
         drill_icon = get_icon('drill', 16) if callable(get_icon) else QtGui.QIcon()
         if not isinstance(drill_icon, QtGui.QIcon):
