@@ -607,10 +607,12 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
         # ###################### Setup CONTEXT MENU ###################################
         # #############################################################################
         self.ui.tools_table.setupContextMenu()
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('copy', 32) if callable(get_icon) else None
         self.ui.tools_table.addContextMenu(
             _("Copy"),
             lambda: self.on_table_copy_dia(),
-            icon=QtGui.QIcon(self.app.resource_location + "/copy32.png")
+            icon=_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + "/copy32.png")
         )
 
     def on_table_copy_dia(self):

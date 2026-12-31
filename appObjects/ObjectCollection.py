@@ -664,18 +664,23 @@ class ObjectCollection(QtCore.QAbstractItemModel):
 
     def category_new_actions(self):
         """
-        :return: {kind: (icon file, callable)} with the action that makes a new object of each category of the project
+        :return: {kind: (icon, callable)} with the action that makes a new object of each category of the project
                  tree; a CNCJob object is only made from a Geometry or an Excellon object, so it has none
         """
         app_obj = self.app.app_obj
         f_handlers = self.app.f_handlers
-        res = self.app.resource_location
+        get_icon = getattr(self.app, 'get_icon', None)
+
+        def new_icon(name, size, legacy):
+            icon = get_icon(name, size) if callable(get_icon) else None
+            return icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + legacy)
+
         return {
-            'gerber': (res + '/new_file_grb16.png', app_obj.new_gerber_object),
-            'excellon': (res + '/new_file_exc16.png', app_obj.new_excellon_object),
-            'geometry': (res + '/new_file_geo16.png', app_obj.new_geometry_object),
-            'script': (res + '/script_new16.png', f_handlers.on_file_new_script),
-            'document': (res + '/notes16_1.png', app_obj.new_document_object),
+            'gerber': (new_icon('new_file_grb', 16, '/new_file_grb16.png'), app_obj.new_gerber_object),
+            'excellon': (new_icon('new_file_exc', 16, '/new_file_exc16.png'), app_obj.new_excellon_object),
+            'geometry': (new_icon('new_file_geo', 16, '/new_file_geo16.png'), app_obj.new_geometry_object),
+            'script': (new_icon('script_new', 16, '/script_new16.png'), f_handlers.on_file_new_script),
+            'document': (new_icon('notes16_1', 16, '/notes16_1.png'), app_obj.new_document_object),
         }
 
     def on_category_menu_request(self, kind, pos):
@@ -703,7 +708,7 @@ class ObjectCollection(QtCore.QAbstractItemModel):
             menu.addSeparator()
         if new_action is not None:
             new_icon, new_callable = new_action
-            menu.addAction(QtGui.QIcon(new_icon), _('New')).triggered.connect(lambda: new_callable())
+            menu.addAction(new_icon, _('New')).triggered.connect(lambda: new_callable())
         if open_action is not None:
             menu.addAction(QtGui.QIcon(self.icons[kind]), _('Open')).triggered.connect(lambda: open_action())
 
@@ -780,8 +785,11 @@ class ObjectCollection(QtCore.QAbstractItemModel):
                         single.build_ui()
                     single.handle_run_code()
 
-                run_action = QtGui.QAction(QtGui.QIcon(self.app.resource_location + '/run64.png'), _('Run'),
-                                           ui.menuproject)
+                get_icon = getattr(self.app, 'get_icon', None)
+                _ic = get_icon('run', 64) if callable(get_icon) else None
+                run_action = QtGui.QAction(
+                    _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/run64.png'),
+                    _('Run'), ui.menuproject)
                 run_action.triggered.connect(run_script)
                 ui.menuproject.insertAction(ui.menuprojectexport.menuAction(), run_action)
                 self._script_menu_actions.append(run_action)
