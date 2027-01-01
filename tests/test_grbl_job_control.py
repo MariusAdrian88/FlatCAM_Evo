@@ -1289,20 +1289,21 @@ class TestSenderRestart(unittest.TestCase):
         from types import SimpleNamespace
         tool, fake = self.make_tool()
         state = {'key': 'k0'}
-        tool._stream_setup_key = 'k0'
 
         calls = []
 
-        def present(profile, outcome, store=True):
-            calls.append(outcome)
+        def accept_check(profile, result):
+            calls.append(result)
             # the 1st is the check of the job, the 2nd the final check of the restart
             if change_during_dialog and len(calls) == 2:
                 state['key'] = 'k1'
             return True
 
-        tool._profile_present = present
+        tool._accept_check = accept_check
+        # Match the fake controller's metric reports and zero tool length offset.
+        setup = SimpleNamespace(report_inches=False, tlo=0.0)
         tool._profile_compute = lambda text, *args, **kwargs: SimpleNamespace(
-            setup_key='k0', setup=None, refused=None, out=text, result=None)
+            setup_key='k0', setup=setup, refused=None, out=text, result=None)
         tool.live_setup_changed = lambda old, op, profile, dialect=None: state['key'] != old
         with patch('appPlugins.ToolGcodeSender.Sender.active_profile_of', return_value=SimpleNamespace(name='P', rapid_max=1000.0)):
             tool.on_start()

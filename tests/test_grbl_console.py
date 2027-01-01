@@ -2550,9 +2550,10 @@ class TestDockedJogPage(unittest.TestCase):
         parent = field.parentWidget()
         field.setParent(None)
         self.addCleanup(field.setParent, parent)
+        # Keep the editor out of the desktop focus competition between gate workers.
+        field.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+        self.addCleanup(field.setAttribute, QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen, False)
         field.show()
-        field.activateWindow()
-        QtTest.QTest.qWait(20)
         commands = self.enterContext(patch.object(self.tool, '_send_spindle_command',
                                                   wraps=self.tool._send_spindle_command))
         for backend in ('virtual_grbl', 'virtual_grblhal', 'virtual_ecut'):
@@ -2609,11 +2610,13 @@ class TestDockedJogPage(unittest.TestCase):
                     self.assertTrue(self.tool.ui.spindle_button.isEnabled())
                     field = self.tool.ui.spindle_rpm_entry
                     count = len(commands.call_args_list)
+                    QtWidgets.QApplication.setActiveWindow(field)
                     field.setFocus()
                     field.clearFocus()
                     field.editingFinished.emit()
                     self.assertEqual(len(commands.call_args_list), count)
-                    self.tool.ui.spindle_rpm_entry.setFocus()
+                    QtWidgets.QApplication.setActiveWindow(field)
+                    field.setFocus()
                     self.assertTrue(field.hasFocus() or field.lineEdit().hasFocus())
                     self.tool.ui.spindle_rpm_entry.set_value(9000)
                     self.wait_native(lambda: '9000' in self.tool.ui.spindle_rpm_entry.toolTip())

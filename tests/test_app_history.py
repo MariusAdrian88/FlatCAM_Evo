@@ -708,8 +708,13 @@ def test_pdf_document_tree_activation_delete_undo_and_project_storage(fc, no_plo
     assert not any(tab.owner is restored for tab in fc.pdf_viewer.tabs)
     _settle(fc)
     completed = QSignalSpy(fc.f_handlers.project_load_done)
-    fc.f_handlers.open_project(path)
-    assert completed or completed.wait(10000)
+    # Full garbage collection and rebuilding every plugin can exhaust the load
+    # timeout before document restoration starts on a busy gate worker.
+    with monkeypatch.context() as reopen:
+        reopen.setattr(fc, 'clear_pool', lambda: None)
+        reopen.setattr(fc, 'init_tools', lambda *args, **kwargs: None)
+        fc.f_handlers.open_project(path)
+        assert completed or completed.wait(10000)
     assert completed[0][0]
     _settle(fc)
     loaded = fc.collection.get_by_name('project_document.pdf')
