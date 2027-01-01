@@ -6,6 +6,7 @@ import builtins
 from copy import deepcopy
 
 from camlib import object_circle_steps
+from appParsers.ParseGerber import follow_of_tools
 from tclCommands.TclCommand import TclCommand
 
 fcTranslate.apply_language('strings')
@@ -133,6 +134,7 @@ class TclCommandInvertGerber(TclCommand):
                     new_obj.obj_options[key] = deepcopy(value)
             new_obj.tools = Gen.apertures_from_polygons(polys)
             new_obj.solid_geometry = polys
+            new_obj.follow_geometry = follow_of_tools(new_obj.tools)
             new_obj.regenerate_source(name=outname)
 
         self.check_result(self.app.app_obj.new_object('gerber', outname, init, plot=False))

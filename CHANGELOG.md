@@ -48,6 +48,12 @@ Canvas:
 - changed: the 2D and 3D views use the selected grid colors. The workspace outline follows the major grid lines. Automatic cursor and dimension colors follow the canvas brightness
 - kept the previous dark gray background for the Dark theme and the black background for users who enabled Dark Canvas with a light interface
 
+Follow paths of Gerber objects:
+- fixed: the Follow plugin works on a panel made from a Gerber object (issue #116). Before, Panelize and the Tcl command panelize made the panel without its follow paths, so Follow reported that there are no paths. The panel now has the paths of the source in every copy. The Follow option of the Gerber plot and the board outline in the PCB Viewer use them too
+- fixed: Follow also works on Gerber panels from projects saved with an older version. If the object has no stored follow paths, Follow uses the paths of its apertures
+- fixed: Punch Gerber, Invert Gerber, the conversion of a Geometry or Excellon object to Gerber, and the import of an SVG or image file as Gerber also make objects with follow paths. Before, these objects had none
+- fixed: the Tcl commands for Invert Gerber, Etch Compensation and a new QRCode object keep the follow paths too. The Etch Compensation command also keeps the aperture macros and the region export setting of the source, like its plugin
+
 Startup:
 - fixed: when opening a file from the Welcome screen, the workspace paints before the import starts to avoid a blank white window while loading a board
 

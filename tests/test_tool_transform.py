@@ -538,6 +538,7 @@ def test_convert_between_gerber_and_geometry_carries_the_exclusion_zones(kind, t
     def new_object(new_kind, name, init):
         obj = zoned_object(new_kind)
         obj.exclusion_zones = {}
+        obj.follow_geometry = []
         init(obj, src.app)
         made[new_kind] = obj
 
@@ -547,6 +548,8 @@ def test_convert_between_gerber_and_geometry_carries_the_exclusion_zones(kind, t
         build_geometry_tool_table=lambda: ({}, {1: {'tooldia': 0.1, 'data': {}, 'solid_geometry': []}}, [0.1]))
     getattr(appEditor, 'convert_any2geo' if target == 'geometry' else 'convert_any2gerber')(editor)
     assert [z.wkb for z in made[target].zones_of('ncc')] == [z.wkb for z in src.zones_of('ncc')]
+    if target == 'gerber':  # the Follow plugin reads the paths of the new Gerber here
+        assert [path.bounds for path in made[target].follow_geometry] == [(2, 3, 6, 5)]
 
 
 def test_gerber_editor_transform_of_all_shapes_moves_the_exclusion_zones_on_save():

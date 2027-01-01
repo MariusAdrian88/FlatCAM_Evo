@@ -9,6 +9,7 @@ from appCommon.SafeEval import safe_eval
 from appHandlers.appJoinConvert import JOIN_KINDS, join_sources
 from appHandlers.appObjectOps import _finish_origin_move, change_object, history_guard
 from appPlugins.Common.editor_state import refuse_transform
+from appParsers.ParseGerber import follow_of_tools
 from camlib import affine_translate_matrix, app_option, deepcopy_keep_geometry, merge_zones
 
 from copy import deepcopy
@@ -192,6 +193,7 @@ class appEditor(QtCore.QObject):
 
             obj_init.solid_geometry = deepcopy_keep_geometry(shapes)
             obj_init.tools = deepcopy_keep_geometry(apertures)
+            obj_init.follow_geometry = follow_of_tools(obj_init.tools)
             merge_zones(obj_init, [obj])
 
             if not obj_init.tools:
@@ -229,6 +231,7 @@ class appEditor(QtCore.QObject):
 
             obj_init.solid_geometry = deepcopy_keep_geometry(solid_geometry)
             obj_init.tools = deepcopy_keep_geometry(apertures)
+            obj_init.follow_geometry = follow_of_tools(obj_init.tools)
 
             if not obj_init.tools:
                 app_obj.log.warning("convert_any2gerber() failed")

@@ -152,7 +152,8 @@ def test_controller_multi_select_makes_one_output_per_gerber():
 def etch_source():
     geo = box(0, 0, 10, 10)
     return SimpleNamespace(kind='gerber', obj_options={'name': 'cu', 'units': 'MM'}, solid_geometry=[geo],
-                           tools={10: {'type': 'C', 'size': 1.0, 'geometry': [{'solid': geo, 'follow': geo.exterior}]}})
+                           tools={10: {'type': 'C', 'size': 1.0, 'geometry': [{'solid': geo, 'follow': geo.exterior}]}},
+                           follow_geometry=[geo.exterior], aperture_macros={'M1': 'macro'}, export_as_regions=True)
 
 
 def run_etch(args):
@@ -170,10 +171,13 @@ def test_etch_compensate_creates_the_output_with_the_grown_copper(args):
     assert (kind, name) == ('gerber', 'cu_comp') and app.app_obj.new_object.call_args[1]['plot'] is False
     new = Mock()
     new.obj_options = {}
+    new.follow_geometry = []
     init(new, app)
     area = sum(p.area for p in new.solid_geometry)
     assert 100 + 4 * 10 * 0.01 < area < 100 + 4 * 10 * 0.01 + 0.01
     assert new.tools[10]['size'] == pytest.approx(1.02)
+    assert new.follow_geometry == source.follow_geometry
+    assert new.aperture_macros == {'M1': 'macro'} and new.export_as_regions is True
     assert source.solid_geometry[0].area == 100
 
 

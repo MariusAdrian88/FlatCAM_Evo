@@ -562,12 +562,20 @@ def same_tools(pan, other, key):
 
 def test_gerber_plugin_equals_tcl(app):
     src = make_gerber(app, name='g')
+    follow_before = freeze(src.follow_geometry)
+    follow_moved = [affinity.translate(path, *off) for off in expected_offsets(src.bounds())
+                    for path in src.follow_geometry]
+    assert follow_moved
     _, tcl = run_panelize(app, src, 'g', '-rows', '2', '-columns', '3', '-spacing_columns', '5',
                           '-spacing_rows', '5', '-outname', 'p')
     created, informs = run_plugin(app, src, panel_type='gerber')
     pan = created['g_panelized']
     same_tools(pan, tcl['p'], 'geometry')
     assert_coords_close(pan.solid_geometry, tcl['p'].solid_geometry)
+    # the Follow plugin reads these paths
+    assert_coords_close(pan.follow_geometry, follow_moved, msg='plugin follow')
+    assert_coords_close(tcl['p'].follow_geometry, follow_moved, msg='tcl follow')
+    assert freeze(src.follow_geometry) == follow_before
     assert pan.export_as_regions == tcl['p'].export_as_regions
     assert set(pan.aperture_macros) == set(src.aperture_macros)
     assert pan.source_file.startswith('G04*')

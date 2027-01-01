@@ -184,7 +184,8 @@ def snapshot(source):
 
 def follow_groups(source, params, check_abort=None):
     """[(tooldia, paths)] for the source. See the aperture filter and dia_mode keys of params.
-    A source without aperture follow data (DXF import) is followed from follow_geometry in the aperture mode too."""
+    A source without aperture follow data (DXF import) is followed from follow_geometry in the aperture mode too.
+    A source without paths in follow_geometry (a Gerber panel of an older version) is followed from its apertures."""
     tooldia = float(params.get('tooldia', 0.0))
     apertures = params.get('apertures')
     aperture_mode = params.get('dia_mode', 'default') == 'aperture'
@@ -194,6 +195,8 @@ def follow_groups(source, params, check_abort=None):
         per_ap = aperture_paths(source.tools, apertures)
     if apertures is None and not per_ap:
         raw[tooldia] = paths_of(source.follow_geometry)
+        if not raw[tooldia]:
+            raw[tooldia] = [path for found in aperture_paths(source.tools).values() for path in found]
     else:
         for ap, found in per_ap.items():
             dia = _size_of(source.tools[ap]) if aperture_mode else 0.0

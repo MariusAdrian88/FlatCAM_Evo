@@ -2625,6 +2625,7 @@ class Gerber(Geometry):
             new_el = {'solid': pol, 'follow': LineString(pol.exterior.coords)}
             self.tools[0]['geometry'].append(new_el)
         self.solid_geometry = solid_geometry
+        self.follow_geometry = follow_of_tools(self.tools)
 
     def import_dxf_as_gerber(self, filename, units='MM', text_mode='stroke'):
         """
@@ -3103,6 +3104,12 @@ class Gerber(Geometry):
 _QUARTER_TURN_TOLERANCE = 1e-9      # degrees
 _RECTANGLE_FLASH_TOLERANCE = 1e-5   # the parser rounds the corners of a rectangle flash with a 1e-7 buffer
 _RECTANGLE_AREA_TOLERANCE = 1e-4    # relative
+
+
+def follow_of_tools(tools: Dict[Any, Any]) -> List[BaseGeometry]:
+    """The 'follow' geometries of all the records of the apertures, in order: the follow_geometry of a Gerber."""
+    return [record['follow'] for tool in tools.values() for record in tool['geometry']
+            if record.get('follow') is not None]
 
 
 def drop_placeholder_record_keys(tools: Dict[Any, Any]) -> Dict[Any, Any]:

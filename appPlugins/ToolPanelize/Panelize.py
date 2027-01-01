@@ -481,6 +481,8 @@ class Panelize(AppTool):
                             panel_source_obj.tools, panel_source_obj.solid_geometry, offsets, abort=abort,
                             progress=progress)
                         panelize_core.copy_gerber_attributes(new_obj, panel_source_obj)
+                        new_obj.follow_geometry = panelize_core.panelize_follow(
+                            panel_source_obj.follow_geometry, offsets, abort=abort)
                         # The panel is the source moved to each offset: its plot uses the triangulation of the
                         # source (the plot checks this and makes a normal plot if it is not so).
                         new_obj.reuse_plot_of(panel_source_obj, offsets=offsets)

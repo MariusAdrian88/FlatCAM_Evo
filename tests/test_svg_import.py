@@ -50,6 +50,13 @@ class TestShapes(unittest.TestCase):
             self.assertAlmostEqual(a, b, places=6)
 
 
+    def test_gerber_object_has_the_outlines_as_follow_paths(self):
+        from appParsers.ParseGerber import Gerber
+        from tests.helpers_objects import make_app_0b
+        gerber = Gerber(make_app_0b())
+        gerber.import_svg(svg('<rect x="10" y="10" width="40" height="20"/>'), units='MM')
+        self.assertEqual([round(path.length, 6) for path in gerber.follow_geometry], [60.0])
+
     def test_units(self):
         for attrs in ('width="96px" height="96px"', 'width="1in" height="1in" viewBox="0 0 96 96"',
                       'width="72pt" height="72pt" viewBox="0 0 10 10"'):

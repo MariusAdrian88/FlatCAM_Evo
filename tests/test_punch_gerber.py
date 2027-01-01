@@ -68,6 +68,24 @@ def test_obround_error_codes(method, value, code):
     assert err.value.args[0] == code
 
 
+def test_punched_object_keeps_the_follow_paths_of_the_source():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from appPlugins.ToolPunchGerber import ToolPunchGerber
+    tools = {10: _circle_ap(0, 0)}
+    source = SimpleNamespace(units='MM', obj_options={'name': 'top'}, fill_color='#fff', outline_color='#000',
+                             tools=tools, solid_geometry=[_solid(tools)], follow_geometry=[Point(0, 0)])
+    made = SimpleNamespace(obj_options={}, follow_geometry=[], regenerate_source=lambda name: None)
+    ui = MagicMock()
+    ui.dia_entry.get_value.return_value = 0.4
+    ui.apertures_table.selectedItems.return_value = [SimpleNamespace(text=lambda: '10')]
+    options = {'excellon_circle_steps_mode': 'fixed', 'excellon_circle_steps': 64}
+    tool = SimpleNamespace(app=SimpleNamespace(options=options, inform=MagicMock()), ui=ui, decimals=4,
+                           new_object=lambda kind, name, init, **kwargs: init(made, None))
+    ToolPunchGerber._generate_punched_object(tool, source, 'top_punched', 'fixed')
+    assert _clears(made.tools) and made.follow_geometry == [Point(0, 0)]
+
+
 def test_ring_and_prop_hole_sizes():
     tools = {10: _circle_ap(0, 0)}
     _, aps = _run(tools, method='ring', value=[0.1] * 5)

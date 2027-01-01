@@ -374,6 +374,8 @@ class ToolPunchGerber(Geometry, AppTool):
             new_obj.outline_color = deepcopy(grb_obj.outline_color)
             new_obj.tools = deepcopy_keep_geometry(apertures)
             new_obj.solid_geometry = deepcopy_keep_geometry(solid)
+            # the pads keep their paths; the holes are clear records, they have none
+            new_obj.follow_geometry = deepcopy_keep_geometry(grb_obj.follow_geometry)
             new_obj.regenerate_source(name=outname)
 
         self.new_object('gerber', outname, init_func, source=grb_obj, autoselected=False)

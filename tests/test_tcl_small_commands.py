@@ -478,6 +478,9 @@ def test_qrcode_source_cuts_copper_and_adds_the_code():
     assert unary_union(obj.solid_geometry).area < before
     assert len(obj.solid_geometry) > 1
     obj.regenerate_source.assert_called_once()
+    command.execute({'data': 'hello', 'output': 'new', 'polarity': 'pos'}, [])
+    _name, new = run_init(_app)
+    assert len(new.follow_geometry) == len(new.tools[10]['geometry']) > 0  # one point per module
 
 
 @pytest.mark.slow
@@ -540,6 +543,7 @@ def run_init(app, kind='gerber'):
     new = Mock()
     new.obj_options = {}
     new.bounds.return_value = (0, 0, 1, 1)
+    new.follow_geometry = []
     args[2](new, app)
     return args[1], new
 
@@ -613,6 +617,7 @@ def test_invert_gerber_new_object_is_the_margin_box_minus_the_copper():
     name, new = run_init(app)
     assert name == 'board_inverted'
     assert unary_union(new.solid_geometry).area == pytest.approx(144 - 36)  # 12 x 12 box minus 6 x 6 copper
+    assert [path.length for path in new.follow_geometry] == [pytest.approx(48)]  # the outline of the box
     new.regenerate_source.assert_called_once()
     assert objects['board'].solid_geometry[0].area == 36  # the source is untouched
 

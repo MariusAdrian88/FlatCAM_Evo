@@ -6,6 +6,7 @@ import gettext
 import appTranslation as fcTranslate
 import builtins
 
+from camlib import deepcopy_keep_geometry
 from tclCommands.TclCommand import TclCommand
 
 fcTranslate.apply_language('strings')
@@ -109,6 +110,9 @@ class TclCommandEtchCompensate(TclCommand):
             for attr in ('fill_color', 'outline_color'):
                 if hasattr(source, attr):
                     setattr(new_obj, attr, deepcopy(getattr(source, attr)))
+            new_obj.follow_geometry = deepcopy_keep_geometry(source.follow_geometry)
+            new_obj.aperture_macros = deepcopy(source.aperture_macros)
+            new_obj.export_as_regions = bool(source.export_as_regions)
             new_obj.tools = result['apertures']
             new_obj.solid_geometry = result['solid_geometry']
             new_obj.regenerate_source(name=outname)

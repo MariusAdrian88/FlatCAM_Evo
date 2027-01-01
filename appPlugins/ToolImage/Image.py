@@ -21,6 +21,7 @@ import appTranslation as fcTranslate
 import builtins
 
 from camlib import app_option
+from appParsers.ParseGerber import follow_of_tools
 from defaults import AppDefaults
 
 fcTranslate.apply_language('strings')
@@ -217,6 +218,7 @@ class ToolImage(ImageImportMixin, AppTool):
                         isinstance(geo_obj.solid_geometry, Polygon) else geo_obj.solid_geometry
                     }
                     geo_obj.tools[0]['geometry'].append(new_el)
+                geo_obj.follow_geometry = follow_of_tools(geo_obj.tools)
                 geo_obj.regenerate_source()
 
         with self.app.proc_container.new('%s ...' % _("Importing")):

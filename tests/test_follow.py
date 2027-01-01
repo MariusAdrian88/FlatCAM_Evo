@@ -53,6 +53,13 @@ def test_selection_keeps_inside_clips_crossing_drops_outside():
     assert len(fg.select_paths([inside, outside], None)) == 2
 
 
+def test_source_without_follow_geometry_gives_the_paths_of_its_apertures():
+    # a Gerber panel saved by an older version: the records have the paths, follow_geometry is empty
+    (dia, paths), = fg.follow_groups(source(TOOLS, follow=[]), params())
+    assert dia == 0.1
+    assert sorted(p.bounds for p in paths) == [(0, 0, 5, 0), (0, 5, 5, 5), (0, 8, 5, 8), (0, 10, 5, 10)]
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # the controller (appPlugins/ToolFollow/Follow.py)
 # ---------------------------------------------------------------------------------------------------------------

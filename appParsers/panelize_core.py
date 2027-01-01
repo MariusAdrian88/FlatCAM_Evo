@@ -420,6 +420,23 @@ def panelize_gerber(src_tools: Dict[Any, dict], src_solid, offsets: Iterable[Off
     return tools, solid
 
 
+def panelize_follow(src_follow, offsets: Iterable[Offset], abort: Optional[Callable[[], bool]] = None) -> list:
+    """
+    The follow_geometry of a Gerber panel: the follow_geometry of the source moved to every offset, copy after copy.
+    It is not made from the aperture records: a Gerber of a DXF import can have records without 'follow'.
+
+    :param src_follow: follow_geometry of the source (geometry, (nested) list or None)
+    :param offsets:    list of (dx, dy)
+    :return:           new flat list of simple geometries (the parts of Multi* and of collections are split)
+    """
+    source = shapely.get_parts(np.array(_flatten(src_follow), dtype=object)).tolist()
+    follow = []
+    for dx, dy in offsets:
+        _check_abort(abort)
+        follow.extend(translate_geometry(source, dx, dy))
+    return follow
+
+
 def source_bounds(src_tools, src_solid) -> Optional[Tuple[float, float, float, float]]:
     """
     Bounds of all the geometry of a source object: the solid_geometry and every record of the tools / apertures

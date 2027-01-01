@@ -202,14 +202,15 @@ class TestImageLoading(unittest.TestCase):
         filename = Path(self.folder.name) / 'image.png'
         Image.new('RGB', (4, 4), 'black').save(filename, dpi=(25.4, 25.4))
         self.tool.app.options = {'tools_mill_tooldia': 0.2}
-        seen = []
+        seen, follows = [], {}
 
         def new_object(kind, name, initialize):
             obj = MagicMock()
-            obj.tools, obj.solid_geometry = {}, []
+            obj.tools, obj.solid_geometry, obj.follow_geometry = {}, [], []
             result = initialize(obj, self.tool.app)
             geometry = obj.tools[1]['solid_geometry'] if kind == 'geometry' else obj.solid_geometry
             seen.append((kind, result, list(geometry)))
+            follows[kind] = obj.follow_geometry
             return obj
 
         self.tool.new_object = new_object
@@ -222,6 +223,7 @@ class TestImageLoading(unittest.TestCase):
         for kind, result, geometry in seen:
             self.assertIsNone(result)
             self.assertEqual([shape.bounds for shape in geometry], [(0.0, -4.0, 4.0, 0.0)])
+        self.assertEqual([path.bounds for path in follows['gerber']], [(0.0, -4.0, 4.0, 0.0)])
 
 if __name__ == '__main__':
     unittest.main()

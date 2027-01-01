@@ -92,4 +92,5 @@ def test_invert_makes_a_new_object_and_leaves_the_source_alone(fc, monkeypatch):
     _invert(fc, 'src')
     assert sorted(fc.collection.get_names()) == ['src', 'src_inverted']
     assert fc.collection.get_by_name('src').solid_geometry == before
-    assert fc.collection.get_by_name('src_inverted').solid_geometry
+    made = fc.collection.get_by_name('src_inverted')
+    assert made.solid_geometry and len(made.follow_geometry) == len(made.solid_geometry)

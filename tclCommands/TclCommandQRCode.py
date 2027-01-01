@@ -7,6 +7,7 @@ import appTranslation as fcTranslate
 import builtins
 
 from appHandlers.appHistory import history_of
+from appParsers.ParseGerber import follow_of_tools
 from camlib import flatten_shapely_geometry, object_circle_steps
 from tclCommands.TclCommand import TclCommand
 
@@ -242,6 +243,7 @@ class TclCommandQRCode(TclCommand):
         def init(new_obj, app_obj):
             new_obj.tools = tools
             new_obj.solid_geometry = solid
+            new_obj.follow_geometry = follow_of_tools(tools)
             new_obj.units = units
             try:
                 a, b, c, d = new_obj.bounds()

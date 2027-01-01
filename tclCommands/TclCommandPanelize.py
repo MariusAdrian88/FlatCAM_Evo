@@ -209,6 +209,7 @@ class TclCommandPanelize(TclCommand):
                 obj_fin.tools, obj_fin.solid_geometry = panelize_core.panelize_gerber(
                     obj.tools, obj.solid_geometry, offsets, abort=abort)
                 panelize_core.copy_gerber_attributes(obj_fin, obj)
+                obj_fin.follow_geometry = panelize_core.panelize_follow(obj.follow_geometry, offsets, abort=abort)
                 obj_fin.regenerate_source(name=outname)
 
             if obj.kind == 'excellon':

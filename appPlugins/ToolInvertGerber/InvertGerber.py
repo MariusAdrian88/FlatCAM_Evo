@@ -11,6 +11,7 @@ from appGUI.GUIElements import VerticalScrollArea
 from appCommon.Common import GracefulException
 from appHandlers.appHistory import history_of
 from appObjects.ProjectContext import unique_name
+from appParsers.ParseGerber import follow_of_tools
 from appPlugins.ToolInvertGerber.InvertGerberGen import (
     InvertError, apertures_from_polygons, invert_geometry, join_style_name, reference_area)
 from appPlugins.ToolSub.SubGen import units_factor
@@ -294,6 +295,7 @@ class ToolInvertGerber(AppTool):
             new_obj.outline_color = deepcopy(source.outline_color)
             new_obj.tools = apertures_from_polygons(polys)
             new_obj.solid_geometry = list(polys)
+            new_obj.follow_geometry = follow_of_tools(new_obj.tools)
             new_obj.regenerate_source(name=outname)
 
         ret = self.new_object('gerber', outname, init_func, source=source, autoselected=False)
