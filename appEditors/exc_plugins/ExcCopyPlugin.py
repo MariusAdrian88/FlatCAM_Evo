@@ -477,7 +477,6 @@ class ExcCopyEditorUI:
     def on_copy_mode(self, val):
         if val == 'n':
             self.array_frame.hide()
-            self.app.inform.emit(_("Click on reference location ..."))
         else:
             self.array_frame.show()
 

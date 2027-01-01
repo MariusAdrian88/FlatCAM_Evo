@@ -404,6 +404,7 @@ class TransformEditorTool(AppToolEditor):
         xvalue = float(self.ui.skewx_entry.get_value()) if val is None else val
 
         if xvalue == 0:
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _("Skew transformation can not be done for a value of 0."))
             return
 
         yvalue = xvalue if self.ui.skew_link_cb.get_value() else 0
@@ -420,6 +421,7 @@ class TransformEditorTool(AppToolEditor):
         yvalue = float(self.ui.skewy_entry.get_value()) if val is None else val
 
         if yvalue == 0:
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _("Skew transformation can not be done for a value of 0."))
             return
 
         axis = 'Y'

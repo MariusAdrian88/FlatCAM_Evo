@@ -341,6 +341,32 @@ class TestEraserMake(PickCase):
         self.assertTrue(follow.within(LineString([(0, 0), (10, 0)]).buffer(1e-6)))
 
 
+    def test_eraser_uses_only_the_selected_shapes_with_copper(self):
+        ed = make_editor({10: aperture([trace(0, 0, 10, 0, 0.4)])})
+        tool = self.eraser(ed, 5, 0)
+        ed.selected.append(DrawToolShape({'clear': box(0, 0, 1, 1)}))
+        tool.make()
+        cut = ed.storage_dict[0]['geometry'][0].geo['solid']
+        self.assertFalse(cut.intersects(Point(5, 0)))
+        self.assertTrue(cut.intersects(Point(0.5, 0)))
+
+        # only a clear shape: a warning and no change
+        before = ed.storage_dict
+        ed.selected = [DrawToolShape({'clear': box(0, 0, 1, 1)})]
+        self.assertEqual(tool.make(), 'fail')
+        self.assertIs(ed.storage_dict, before)
+
+
+def test_mark_area_labels_a_shape_that_the_eraser_cut_in_two_parts():
+    shape = DrawToolShape({'solid': MultiPolygon([box(0, 0, 1, 1), box(3, 0, 4, 1)])})
+    ed = make_editor({0: {'type': 'REG', 'size': 0.0, 'geometry': [shape]}})
+    ed.ma_annotation = MagicMock()
+    ed.ui.ma_lower_threshold_entry.set_value(0.5)
+    ed.ui.ma_upper_threshold_entry.set_value(5)
+    ed.on_markarea()
+    assert ed.geo_to_delete == [shape]
+
+
 class TestEditorOperations(PickCase):
 
 
@@ -1931,6 +1957,36 @@ def opened_panel(editor, kind='rectangle'):
     panel = editor.region_drawing_panel
     assert panel is not None
     return panel
+
+
+def test_rectangle_panel_draws_by_two_clicks_or_by_size():
+    editor = make_editor({10: aperture([])})
+    panel = opened_panel(editor)
+
+    def regions():
+        return [s.geo['solid'] for a in editor.storage_dict.values() if a['type'] == 'REG' for s in a['geometry']]
+
+    # no size: 2 clicks give the opposite corners, also with a rotation
+    panel.click((1, 2))
+    assert not regions()
+    assert panel.utility_geometry(data=(6, 5)).geo['solid'].equals(box(1, 2, 6, 5))
+    panel.click((6, 5))
+    assert regions()[0].equals(box(1, 2, 6, 5))
+    panel.angle_entry.set_value(30)
+    panel.click((10, 10))
+    panel.click((16, 12))
+    corners = regions()[1].exterior.coords
+    assert all(min(math.dist(point, corner) for corner in corners) < 1e-3 for point in ((10, 10), (16, 12)))
+    assert editor.undo() and editor.undo() and not regions()
+
+    # a typed size: a click sets the position and Add draws (Undo closed the panel)
+    panel = opened_panel(editor)
+    panel.ui.length_entry.set_value(4)
+    panel.ui.width_entry.set_value(2)
+    panel.click((20, 20))
+    assert not regions()
+    panel.ui.add_button.click()
+    assert regions()[0].equals(box(18, 19, 22, 21))
 
 
 class JumpHolder(QtCore.QObject):

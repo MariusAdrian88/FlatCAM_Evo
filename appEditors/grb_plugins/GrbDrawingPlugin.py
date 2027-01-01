@@ -101,6 +101,8 @@ class RegionDrawingPanel(QtWidgets.QWidget):
         self.parser = None
         self._text_cache = None
         self._preview_error_key = None
+        # the first click of a rectangle that is drawn by 2 opposite corners
+        self.first_corner = None
         # the canvas event dispatcher reads these of the active tool
         self.name = 'drawing'
         self.complete = True
@@ -117,7 +119,12 @@ class RegionDrawingPanel(QtWidgets.QWidget):
             self.ui.length_entry.set_value(0)
             self.ui.width_entry.set_value(0)
             self.ui.note_description_lbl.setText(_("Creates new material; existing features aren't replaced."))
+            corners_lbl = QtWidgets.QLabel(
+                _("Click 2 opposite corners on the canvas, or enter the length and the width and press Add."))
+            corners_lbl.setWordWrap(True)
+            layout.addWidget(corners_lbl)
             button = self.ui.add_button
+            self.app.inform.emit(_("Click on 1st corner ..."))
         else:
             self.ui = TextEditorUI(layout, self)
             # the output is one outline for the whole text, so mixed rich-text styles would not match the preview
@@ -187,7 +194,7 @@ class RegionDrawingPanel(QtWidgets.QWidget):
 
     def _polygon_key(self, angle):
         if self.kind == 'rectangle':
-            return (self.kind, angle, self.ui.length_entry.get_value(),
+            return (self.kind, angle, self.first_corner, self.ui.length_entry.get_value(),
                     self.ui.width_entry.get_value(), self.ui.anchor_radio.get_value(),
                     self.ui.corner_radio.get_value(), self.ui.radius_entry.get_value())
         return (self.kind, self.ui.text_input_entry.get_value(),
@@ -210,7 +217,27 @@ class RegionDrawingPanel(QtWidgets.QWidget):
             self._text_cache = (key, polygon)
         return translate(rotate(self._text_cache[1], angle, origin=(0, 0)), xoff=x, yoff=y)
 
+    def draws_by_corners(self):
+        """Without a length and a width, 2 clicks on the canvas give the opposite corners of the rectangle."""
+        return self.kind == 'rectangle' and not self.ui.length_entry.get_value() and \
+            not self.ui.width_entry.get_value()
+
+    def _corner_polygon(self, x, y, angle):
+        """The rectangle, turned by the angle, with opposite corners in the first click and in (x, y)."""
+        x0, y0 = self.first_corner
+        cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+        length = abs((x - x0) * cos + (y - y0) * sin)
+        width = abs((y - y0) * cos - (x - x0) * sin)
+        radius = self.ui.radius_entry.get_value()
+        return rectangle_region((x0 + x) / 2, (y0 + y) / 2, length, width, 'c', self.ui.corner_radio.get_value(),
+                                radius, angle, gerber_quad(self.app, radius))
+
     def build_polygon(self, x, y, angle):
+        if self.draws_by_corners():
+            if self.first_corner is None:
+                raise ValueError(
+                    _("Click 2 opposite corners on the canvas, or enter the length and the width and press Add."))
+            return self._corner_polygon(x, y, angle)
         if self.kind == 'rectangle':
             return rectangle_region(x, y, self.ui.length_entry.get_value(), self.ui.width_entry.get_value(),
                                     self.ui.anchor_radio.get_value(), self.ui.corner_radio.get_value(),
@@ -230,6 +257,14 @@ class RegionDrawingPanel(QtWidgets.QWidget):
         if all(math.isfinite(value) for value in (x, y)):
             self.ui.x_entry.set_value(x)
             self.ui.y_entry.set_value(y)
+            if not self.draws_by_corners():
+                self.first_corner = None
+            elif self.first_corner is None:
+                self.first_corner = (self.ui.x_entry.get_value(), self.ui.y_entry.get_value())
+                self.app.inform.emit(_("Click on opposite corner to complete ..."))
+            else:
+                self.on_apply()
+                return
             self.editor.update_utility_geometry(data=(x, y))
 
     def utility_geometry(self, data=None):
@@ -242,7 +277,8 @@ class RegionDrawingPanel(QtWidgets.QWidget):
             key = self._polygon_key(self.angle_entry.get_value())
         except (ValueError, TypeError, OverflowError):
             return None
-        if key == self._preview_error_key:
+        # the size of a rectangle drawn by corners follows the mouse: an error here can be gone at the next position
+        if key == self._preview_error_key and self.first_corner is None:
             return None
         try:
             polygon = self.build_polygon(data[0], data[1], self.angle_entry.get_value())
@@ -267,6 +303,9 @@ class RegionDrawingPanel(QtWidgets.QWidget):
             angle = self.angle_entry.get_value()
             polygon = self.build_polygon(x, y, angle)
             if self.editor.add_region_geometry(polygon) != 'fail':
+                if self.first_corner is not None:
+                    self.first_corner = None
+                    self.app.inform.emit('[success] %s %s' % (_("Done."), _("Click on 1st corner ...")))
                 if self.editor.active_tool is self:
                     self.editor.update_utility_geometry(data=(x, y))
         except (ValueError, TypeError, OverflowError) as error:

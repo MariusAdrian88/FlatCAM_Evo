@@ -551,7 +551,6 @@ class PadArrayEditorGrb(ShapeToolEditorGrb):
             self.complete = True
             self.dont_execute = True
             self.draw_app.in_action = False
-            self.draw_app.ui.array_frame.hide()
             self.draw_app.select_tool('select')
             return
 
@@ -594,9 +593,6 @@ class PadArrayEditorGrb(ShapeToolEditorGrb):
         self.destination = None
         self.flag_for_circ_array = None
 
-        self.last_dx = 0
-        self.last_dy = 0
-
         self.pt = []
 
         # #############################################################################################################
@@ -606,6 +602,9 @@ class PadArrayEditorGrb(ShapeToolEditorGrb):
         self.ui = self.parray_tool.ui
         self.parray_tool.run()
 
+        # the preview reads the values of the panel
+        self.set_plugin_ui()
+
         geo = self.utility_geometry(data=(self.draw_app.snap_x, self.draw_app.snap_y), static=True)
 
         if isinstance(geo, DrawToolShape) and geo.geo is not None:
@@ -614,16 +613,9 @@ class PadArrayEditorGrb(ShapeToolEditorGrb):
         self.draw_app.app.plotcanvas.view.camera.zoom_callback = self.draw_cursor_data
         self.draw_app.app.jump_signal.connect(lambda x: self.draw_app.update_utility_geometry(data=x))
 
-        if not self.draw_app.snap_x:
-            self.draw_app.snap_x = 0.0
-        if not self.draw_app.snap_y:
-            self.draw_app.snap_y = 0.0
-
         self.app.ui.notebook.setTabText(2, _("Pad Array"))
         if self.app.ui.splitter.sizes()[0] == 0:
             self.app.ui.splitter.setSizes([1, 1])
-
-        self.set_plugin_ui()
 
         # Signals
         try:
@@ -669,7 +661,7 @@ class PadArrayEditorGrb(ShapeToolEditorGrb):
 
             self.flag_for_circ_array = True
             self.set_origin(point)
-            self.draw_app.app.inform.emit(_("Click on the circular array Center position"))
+            self.draw_app.app.inform.emit(_("Click on the Circular Array Start position"))
         else:
             self.destination = point
             self.make()
@@ -744,8 +736,6 @@ class PadArrayEditorGrb(ShapeToolEditorGrb):
                 geo_el_list.append(geo_el)
             # self.origin = data
 
-            self.last_dx = dx
-            self.last_dy = dy
             return DrawToolUtilityShape(geo_el_list)
         elif self.array_type == 'circular':  # 'Circular'
             if data[0] is None and data[1] is None:
@@ -763,7 +753,10 @@ class PadArrayEditorGrb(ShapeToolEditorGrb):
                 radius = 0
             if radius == 0:
                 self.draw_app.delete_utility_geometry()
-            self.ui.radius_entry.set_value(radius)
+            # no radius to show before the center is clicked: a mouse move over the canvas must not set the
+            # radius typed for the 'Add' button to 0
+            if self.origin is not None:
+                self.ui.radius_entry.set_value(radius)
 
             if len(self.pt) >= 1 and radius > 0:
                 try:
@@ -1108,8 +1101,8 @@ class RegionEditorGrb(ShapeToolEditorGrb):
 
         self.draw_app.app.jump_signal.connect(lambda x: self.draw_app.update_utility_geometry(data=x))
 
-        self.draw_app.app.inform.emit(bend_mode_message(self.draw_app.bend_mode))
-        self.start_msg = _("Click on 1st point ...")
+        self.draw_app.app.inform.emit("%s %s" % (_("Click on 1st point ..."),
+                                                 bend_mode_message(self.draw_app.bend_mode)))
 
     def set_plugin_ui(self):
         dia = 0.0
@@ -1329,6 +1322,22 @@ class RegionEditorGrb(ShapeToolEditorGrb):
             pass
 
 
+class PourLength:
+    """The length typed for the next segment; the text of the keys is evaluated as in the panels of the other tools."""
+
+    def __init__(self, length):
+        self.entry = NumericalEvalEntry()
+        self.length = length
+
+    @property
+    def length(self):
+        return self.entry.get_value()
+
+    @length.setter
+    def length(self, val):
+        self.entry.set_value(val)
+
+
 class CopperPourEditorGrb(RegionEditorGrb):
     """Region vertex interaction with a clearance-only Properties panel."""
 
@@ -1368,7 +1377,7 @@ class CopperPourEditorGrb(RegionEditorGrb):
             entry.set_range(-10000, 10000)
         self.ui.x_entry.set_value(float(draw_app.snap_x))
         self.ui.y_entry.set_value(float(draw_app.snap_y))
-        self.reg_tool = SimpleNamespace(length=draw_app.last_length)
+        self.reg_tool = PourLength(draw_app.last_length)
         draw_app.ui.custom_box.insertWidget(draw_app.ui.custom_box.indexOf(draw_app.ui.shape_frame), self.panel)
         if self.app.ui.properties_scroll_area.widget() is not draw_app.ui.grb_edit_widget:
             self.app.ui.properties_scroll_area.takeWidget()
@@ -1376,7 +1385,7 @@ class CopperPourEditorGrb(RegionEditorGrb):
         self.app.ui.notebook.setCurrentWidget(self.app.ui.properties_tab)
         self.app.plotcanvas.view.camera.zoom_callback = self.draw_cursor_data
         self.app.jump_signal.connect(lambda pos: draw_app.update_utility_geometry(data=pos))
-        self.start_msg = _("Click on 1st point ...")
+        self.app.inform.emit("%s %s" % (_("Click on 1st point ..."), bend_mode_message(draw_app.bend_mode)))
 
     def make(self):
         try:
@@ -1499,7 +1508,8 @@ class TrackEditorGrb(ShapeToolEditorGrb):
         # the segment shape added to the storage by each click, so Backspace can remove it: (shape, storage)
         self.click_shapes = []
 
-        self.draw_app.app.inform.emit(bend_mode_message(self.draw_app.bend_mode))
+        self.draw_app.app.inform.emit("%s %s" % (_("Click on 1st point ..."),
+                                                 bend_mode_message(self.draw_app.bend_mode)))
 
     def set_plugin_ui(self):
         self.ui.dia_entry.set_value(self.size_ap)
@@ -2394,13 +2404,13 @@ class SimplifyEditorGrb(ShapeToolEditorGrb):
 
     def activate(self):
         try:
-            self.draw_app.ui.simplification_btn.clicked.disconnect()
+            self.ui.simplification_btn.clicked.disconnect()
         except (TypeError, AttributeError):
             pass
         self.ui.simplification_btn.clicked.connect(self.on_simplify_click)
 
     def deactivate(self):
-        self.draw_app.ui.simplification_btn.clicked.disconnect()
+        self.ui.simplification_btn.clicked.disconnect()
         self.complete = True
         self.draw_app.select_tool("select")
         self.draw_app.hide_tool(self.name)
@@ -2825,9 +2835,8 @@ class EraserEditorGrb(ShapeToolEditorGrb):
         self.selected_apertures = []
 
         if len(self.draw_app.get_selected()) == 0:
-            if self.draw_app.launched_from_shortcuts is True:
-                self.draw_app.launched_from_shortcuts = False
-                self.draw_app.app.inform.emit(_("Select a shape to act as deletion area ..."))
+            self.draw_app.launched_from_shortcuts = False
+            self.draw_app.app.inform.emit(_("Select a shape to act as deletion area ..."))
         else:
             self.draw_app.app.inform.emit(_("Click to pick-up the erase shape..."))
 
@@ -2884,9 +2893,16 @@ class EraserEditorGrb(ShapeToolEditorGrb):
 
         # create the eraser shape from selection
         for eraser_shape in self.utility_geometry(data=self.destination).geo:
+            # a clear record has no copper: it can not erase
+            if eraser_shape.get('solid') is None:
+                continue
             temp_shape = eraser_shape['solid'].buffer(0.0000001)
-            temp_shape = Polygon(temp_shape.exterior)
-            eraser_sel_shapes.append(temp_shape)
+            for part in getattr(temp_shape, 'geoms', [temp_shape]):
+                if not part.is_empty:
+                    eraser_sel_shapes.append(Polygon(part.exterior))
+        if not eraser_sel_shapes:
+            self.draw_app.app.inform.emit('[WARNING_NOTCL] %s' % _("Nothing to erase."))
+            return 'fail'
         eraser_sel_shapes = unary_union(eraser_sel_shapes)
 
         # all shapes that are `cut` will be stored in the 0 aperture, after the loop (so the loop never sees them)
@@ -3186,7 +3202,6 @@ class ImportEditorGrb(QtCore.QObject, DrawTool):
             log.exception("FlatCAMGerbEditor.ImportEditorGrb.__init__() --> %s" % str(e))
 
         self.draw_app.hide_tool('all')
-        self.draw_app.ui.array_frame.hide()
 
         try:
             QtGui.QGuiApplication.restoreOverrideCursor()
@@ -3805,11 +3820,12 @@ class AppGerberEditor(QtCore.QObject):
 
         self.key = None  # Currently pressed key
         self.modifiers = None
-        self.x = None  # Current mouse cursor pos
-        self.y = None
+        # Current mouse cursor position; a tool can start before the mouse moves over the canvas
+        self.x = 0.0
+        self.y = 0.0
         # Current snapped mouse pos
-        self.snap_x = None
-        self.snap_y = None
+        self.snap_x = 0.0
+        self.snap_y = 0.0
         self.pos = None
 
         # #############################################################################################################
@@ -8170,7 +8186,9 @@ class AppGerberEditor(QtCore.QObject):
                             lower_threshold_val = 0.0
 
                         if float(upper_threshold_val) > area > float(lower_threshold_val):
-                            current_pos = geo_el.geo['solid'].exterior.coords[-1]
+                            solid = geo_el.geo['solid']
+                            # a record that was cut in parts gets its label on the first part
+                            current_pos = getattr(solid, 'geoms', [solid])[0].exterior.coords[-1]
                             text_elem = '%.*f' % (self.decimals, area)
                             text.append(text_elem)
                             position.append(current_pos)

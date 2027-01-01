@@ -547,9 +547,6 @@ class DrillArray(FCShapeTool):
         self.destination = None
         self.flag_for_circ_array = None
 
-        self.last_dx = 0
-        self.last_dy = 0
-
         self.pt = []
 
         self.cursor_data_control = True
@@ -583,6 +580,9 @@ class DrillArray(FCShapeTool):
         self.ui = self.darray_tool.ui
         self.darray_tool.run()
 
+        # the preview reads the values of the panel
+        self.set_plugin_ui()
+
         geo = self.utility_geometry(data=(self.draw_app.snap_x, self.draw_app.snap_y), static=True)
 
         if isinstance(geo, DrawToolShape) and geo.geo is not None:
@@ -599,8 +599,6 @@ class DrillArray(FCShapeTool):
         self.app.ui.notebook.setTabText(2, _("Drill Array"))
         if self.app.ui.splitter.sizes()[0] == 0:
             self.app.ui.splitter.setSizes([1, 1])
-
-        self.set_plugin_ui()
 
         # Signals
         try:
@@ -690,14 +688,9 @@ class DrillArray(FCShapeTool):
                         ((dx + (x_adj * item)), (dy + (y_adj * item)))
                     )
 
-                if static is None or static is False:
-                    geo_list.append(translate(geo, xoff=(dx - self.last_dx), yoff=(dy - self.last_dy)))
-                else:
-                    geo_list.append(geo)
+                geo_list.append(geo)
             # self.origin = data
 
-            self.last_dx = dx
-            self.last_dy = dy
             return DrawToolUtilityShape(geo_list)
         elif self.drill_array == 'circular':  # 'Circular'
             if data[0] is None and data[1] is None:
@@ -1012,6 +1005,9 @@ class SlotAdd(FCShapeTool):
         self.ui = self.slot_tool.ui
         self.slot_tool.run()
 
+        # the preview reads the values of the panel
+        self.set_plugin_ui()
+
         geo = self.utility_geometry(data=(self.draw_app.snap_x, self.draw_app.snap_y))
         if isinstance(geo, DrawToolShape) and geo.geo is not None:
             self.draw_app.draw_utility_geometry(geo=geo)
@@ -1032,8 +1028,6 @@ class SlotAdd(FCShapeTool):
         self.points = deepcopy(self.draw_app.clicked_pos) if \
             self.draw_app.clicked_pos and self.draw_app.clicked_pos[0] and self.draw_app.clicked_pos[1] else (0.0, 0.0)
         self.slot_point = None
-
-        self.set_plugin_ui()
 
         # Signals
         try:
@@ -1357,9 +1351,6 @@ class SlotArray(FCShapeTool):
         self.destination = None
         self.flag_for_circ_array = None
 
-        self.last_dx = 0
-        self.last_dy = 0
-
         self.pt = []
 
         self.cursor_data_control = True
@@ -1394,6 +1385,9 @@ class SlotArray(FCShapeTool):
         self.ui = self.sarray_tool.ui
         self.sarray_tool.run()
 
+        # the preview reads the values of the panel
+        self.set_plugin_ui()
+
         geo = self.utility_geometry(data=(self.draw_app.snap_x, self.draw_app.snap_y), static=True)
         if isinstance(geo, DrawToolShape) and geo.geo is not None:
             self.draw_app.draw_utility_geometry(geo=geo)
@@ -1409,8 +1403,6 @@ class SlotArray(FCShapeTool):
         self.app.ui.notebook.setTabText(2, _("Slot Array"))
         if self.app.ui.splitter.sizes()[0] == 0:
             self.app.ui.splitter.setSizes([1, 1])
-
-        self.set_plugin_ui()
 
         # Signals
         try:
@@ -1506,12 +1498,8 @@ class SlotArray(FCShapeTool):
                         ((dx + (x_adj * item)), (dy + (y_adj * item)))
                     )
 
-                if static is None or static is False:
-                    geo_el = translate(geo_el, xoff=(dx - self.last_dx), yoff=(dy - self.last_dy))
                 geo_el_list.append(geo_el)
 
-            self.last_dx = dx
-            self.last_dy = dy
             return DrawToolUtilityShape(geo_el_list)
         else:   # 'Circular'
             if data[0] is None and data[1] is None:
@@ -1909,7 +1897,7 @@ class ResizeEditorExc(FCShapeTool):
         except (AttributeError, TypeError):
             pass
         self.ui.resize_btn.clicked.connect(self.on_resize)
-        self.ui.res_dia_entry.editingFinished.connect(self.on_resize)
+        self.ui.res_dia_entry.editingFinished.connect(self.on_diameter_typed)
 
         self.draw_app.app.inform.emit(_("Click on the Drill(s) to resize ..."))
 
@@ -1919,6 +1907,11 @@ class ResizeEditorExc(FCShapeTool):
         # self.ui.dia_entry.set_value(tool_dia)
 
         self.update_diameters()
+
+    def on_diameter_typed(self):
+        """The diameter field also ends an edit when it only loses the focus: an empty value is no error then."""
+        if self.ui.res_dia_entry.get_value() > 0:
+            self.on_resize()
 
     def utility_geometry(self, data=None):
         return DrawToolUtilityShape([])
@@ -1948,8 +1941,12 @@ class ResizeEditorExc(FCShapeTool):
         self.draw_app.select_tool("drill_select")
 
     def on_resize(self):
-        self.make()
-        self.clean_up()
+        # a click on the button first ends the edit of the diameter, and that can already do the resize
+        if self.complete:
+            return
+        # keep the selection when the resize is refused
+        if self.make() != 'fail':
+            self.clean_up()
 
     def draw_cursor_data(self, pos=None, delete=False):
         if self.cursor_data_control is False:
@@ -3237,11 +3234,12 @@ class AppExcEditor(QtCore.QObject):
 
         self.key = None  # Currently pressed key
         self.modifiers = None
-        self.x = None  # Current mouse cursor clicked_pos
-        self.y = None
+        # Current mouse cursor position; a tool can start before the mouse moves over the canvas
+        self.x = 0.0
+        self.y = 0.0
         # Current snapped mouse clicked_pos
-        self.snap_x = None
-        self.snap_y = None
+        self.snap_x = 0.0
+        self.snap_y = 0.0
         self.clicked_pos = None
 
         # #############################################################################################################

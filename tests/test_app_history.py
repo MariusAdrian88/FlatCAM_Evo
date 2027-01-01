@@ -317,6 +317,48 @@ def test_matrix_undo_redo(fc, no_plot):
     assert fc.history.redo() and np.allclose(_bounds(grb), b1)
 
 
+@pytest.mark.parametrize('kind', ['geometry', 'gerber', 'excellon'])
+def test_every_editor_tool_opens_before_the_mouse_is_over_the_canvas(fc, no_plot, caplog, kind):
+    name = 'tools_%s' % kind
+    if kind == 'geometry':
+        def init(obj, _app):
+            obj.tools = {1: {'tooldia': 1.0, 'data': {'name': name}, 'solid_geometry': [box(0, 0, 20, 10)]}}
+        fc.app_obj.new_object('geometry', name, init, plot=False)
+    else:
+        _load(fc, kind, 'unify_mixed.gbr' if kind == 'gerber' else 'unify_mixed.drl', name)
+    fc.collection.set_all_inactive()
+    fc.collection.set_active(name)
+    editor = {'geometry': fc.geo_editor, 'gerber': fc.grb_editor, 'excellon': fc.exc_editor}[kind]
+    fc.on_editing_start()
+    # the editors load the object in a worker
+    end = time.time() + 15
+    while time.time() < end and not (editor.storage.get_objects() if kind == 'geometry' else editor.storage_dict):
+        _pump()
+        time.sleep(0.02)
+    _settle(fc, 0.2)
+    _pump(30)
+    tools = {'geometry': 'tools', 'gerber': 'tools_gerber', 'excellon': 'tools_exc'}[kind]
+    select = 'drill_select' if kind == 'excellon' else 'select'
+    if kind == 'gerber':
+        editor.last_aperture_selected = 10
+    try:
+        for tool in [tool for tool in getattr(editor, tools) if tool != select]:
+            caplog.clear()
+            if kind == 'excellon':
+                editor.ui.tools_table_exc.selectRow(0)
+            editor.select_tool(tool)
+            assert editor.active_tool.name not in ('select', 'drill_select'), tool
+            assert not [r.getMessage() for r in caplog.records if r.levelname == 'ERROR'], tool
+            if tool == 'copper_pour':
+                # the first key is the first digit of the length of the next segment
+                for key in (QtCore.Qt.Key.Key_5, QtCore.Qt.Key.Key_Return):
+                    editor.active_tool.on_key(int(key))
+            editor.select_tool(select)
+    finally:
+        editor.select_tool(select)
+        fc.on_editing_finished(**{'gerber_action' if kind == 'gerber' else 'editor_action': 'discard'})
+
+
 def test_two_tool_matrix_translation_undo_redo(fc, no_plot):
     from shapely import LineString
     from shapely.affinity import translate

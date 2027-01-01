@@ -9,7 +9,7 @@ from PyQt6 import QtGui, QtWidgets
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from appCommon.IconTheme import IconThemeResolver
+from appCommon.IconTheme import IconThemeResolver, tool_cursor
 
 
 @pytest.fixture(scope='module')
@@ -82,3 +82,17 @@ def test_both_sets_render_the_workbench_icons_without_raster_fallback(qapp):
             assert not image.isNull(), (style, name)
             assert any(image.pixelColor(x, y).alpha() for x in range(image.width())
                        for y in range(image.height())), (style, name)
+
+
+def test_editor_cursor_clicks_at_the_tip_of_its_arrow(qapp):
+    icons = Path(__file__).resolve().parents[1] / 'assets' / 'icons'
+    names = [path.stem for path in (icons / 'classic').glob('aero*.svg') if not path.stem.startswith('aero_path')]
+    assert len(names) == 11
+    for style in ('classic', 'circuit'):
+        for dpr in (1.0, 2.0):
+            resolver = IconThemeResolver(icons, icon_set=style)
+            app = SimpleNamespace(get_icon=lambda name, size: resolver.icon(name, size=size, dpr=dpr))
+            for name in names:
+                spot = tool_cursor(app, name).hotSpot()
+                # the arrow is in the upper left corner of the 49 x 49 picture
+                assert 2 <= spot.x() <= 10 and 2 <= spot.y() <= 7, (style, dpr, name, spot)

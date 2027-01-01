@@ -20,6 +20,29 @@ Application, GUI Preferences and icons:
 - changed: new installations and factory resets use the minimal layout
 - fixed: Dim text also dims toolbar, tab and menu labels with the Windows dark theme
 
+Gerber Editor:
+- fixed: Rectangle Region draws a rectangle with 2 clicks on opposite corners. Before, the panel opened with a length and width of 0, the clicks drew nothing and Add showed a warning. A typed length and width still work with Add
+- fixed: Import, which did not open
+- fixed: Pad, Region and Copper Pour did not open if the mouse had not yet moved over the canvas
+- fixed: the circular pad array keeps the typed radius for Add. The status bar names the start position for the second click
+- fixed: Copper Pour accepts a length typed on the keyboard for the next segment
+- fixed: the Eraser ignores selected clear shapes, and Mark accepts shapes that the Eraser cut in parts
+- changed: Eraser, Track, Region and Copper Pour show in the status bar what to click first
+
+Geometry Editor:
+- fixed: Rectangle and other tools did not open correctly if the mouse had not yet moved over the canvas
+- fixed: Polygon shows a warning if it has fewer than 3 points or if its sides cross. Before, the polygon was lost without a message
+- fixed: Copy keeps its warning in the status bar if no shape is selected. Removed an Add button that did nothing
+
+Excellon Editor:
+- fixed: Add Drill, Add Slot and the arrays did not open correctly if the mouse had not yet moved over the canvas
+- fixed: the preview of the linear drill and slot arrays follows the cursor exactly. Before, it ran ahead during a mouse move
+- fixed: Resize keeps the selection if it refuses the new diameter. It shows no error when the empty diameter field only loses the focus
+- fixed: Copy keeps its warning in the status bar if nothing is selected
+
+Gerber and Geometry Editor:
+- fixed: Skew shows a warning for an angle of 0
+
 Canvas:
 - replaced Dark Canvas with a Canvas section in Application -> GUI Preferences. The Light and Dark themes each have colors for the canvas, major grid lines and minor grid lines, including opacity
 - changed: the 2D and 3D views use the selected grid colors. The workspace outline follows the major grid lines. Automatic cursor and dimension colors follow the canvas brightness

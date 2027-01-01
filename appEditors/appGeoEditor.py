@@ -555,15 +555,16 @@ class AppGeoEditor(QtCore.QObject):
 
         self.key = None  # Currently, pressed key
         self.geo_key_modifiers = None
-        self.x = None  # Current mouse cursor pos
-        self.y = None
+        # Current mouse cursor position; a tool can start before the mouse moves over the canvas
+        self.x = 0.0
+        self.y = 0.0
 
         # The tool whose shapes are being edited.
         self.edited_tool = None
 
         # Current snapped mouse pos
-        self.snap_x = None
-        self.snap_y = None
+        self.snap_x = 0.0
+        self.snap_y = 0.0
         self.pos = None
 
         # signal that there is an action active like polygon or path
@@ -5918,11 +5919,14 @@ class FCPolygon(FCShapeTool):
         except Exception:
             pass
 
-        if self.points[-1] == self.points[-2]:
-            self.points.pop(-1)
-
-        # self.geometry = LinearRing(self.points)
-        self.geometry = DrawToolShape(LinearRing(self.points))
+        ring = LinearRing(self.points) if len(set(self.points)) > 2 else None
+        # the editor does not store a ring that is not valid
+        if ring is None or not ring.is_valid:
+            self.draw_app.app.inform.emit('[WARNING_NOTCL] %s' %
+                                          _("A polygon needs at least three distinct points and its sides "
+                                            "must not cross."))
+            return 'fail'
+        self.geometry = DrawToolShape(ring)
         self.draw_app.in_action = False
         self.complete = True
 
@@ -6012,6 +6016,8 @@ class FCPolygon(FCShapeTool):
                     self.polygon_tool.length = 0.0
                     return _("Failed.")
 
+                if not self.points:
+                    return _("Click on the first point before entering a length.")
                 first_pt = self.points[-1]
                 last_pt = self.draw_app.app.mouse_pos
 

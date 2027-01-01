@@ -1687,6 +1687,19 @@ def test_polygon_mode_3_preview_and_click():
     assert list(ring.coords)[:-1] == [(0.0, 0.0), (5.0, 0.0), (5.0, 2.0), (1.0, 2.0), (1.0, 6.0)]
 
 
+@pytest.mark.parametrize('points', [
+    [(0.0, 0.0), (5.0, 2.0)],                                       # no area
+    [(0.0, 0.0), (5.0, 5.0), (5.0, 0.0), (0.0, 5.0)],               # the sides cross
+])
+def test_polygon_that_can_not_be_stored_gives_a_warning(points):
+    editor, tool = polygon_tool(5)
+    click_all(tool, *points)
+    editor.app.inform.emit.reset_mock()
+    assert tool.make() == 'fail'
+    assert tool.complete is False
+    assert '[WARNING_NOTCL]' in editor.app.inform.emit.call_args.args[0]
+
+
 @pytest.mark.parametrize('kind', ['segments'])
 def test_polygonize_closed_paths_and_separate_segments_with_one_undo(kind):
     polygon = box(0, 0, 2, 2)
