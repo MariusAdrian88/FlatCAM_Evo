@@ -289,8 +289,8 @@ class App(QtCore.QObject):
 
     # ################################### Version and VERSION DATE ##################################################
     # version = "Unstable"
-    version = "1.16"
-    version_date = "2026/12/23"
+    version = "1.17"
+    version_date = "2027/01/02"
     beta = False
 
     # current date now
@@ -301,10 +301,10 @@ class App(QtCore.QObject):
     # ############################################ URLS's ###########################################################
     # Retained for compatibility with older integrations; the GitHub Releases updater is the
     # default and the Digi share is the legacy provider.
-    version_url = "http://flatcam.org/version"
+    version_url = "https://github.com/MariusAdrian88/FlatCAM_Evo/releases/latest"
 
     # App URL
-    app_url = "http://flatcam.org"
+    app_url = "https://github.com/MariusAdrian88"
 
     # Manual URL
     manual_url = "https://github.com/MariusAdrian88/FlatCAM_Evo/wiki"

@@ -6,6 +6,12 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+02.01.2027
+
+- updated the de, es, it, pt-br and ro translations catalogs
+- updated the app version string and splash images
+- RELEASE 1.17
+
 01.01.2027
 
 Application, GUI Preferences and icons:
