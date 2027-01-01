@@ -41,7 +41,8 @@ class JobCause:
     def __exit__(self, *exc_info):
         _scopes().remove(self)
         if self._connection is not None:
-            self.app.inform.disconnect(self._connection)
+            # by function: disconnect(connection) of PyQt 6.12.2 can remove the connection of another object instead
+            self.app.inform.disconnect(self._hear)
 
     def _hear(self, message):
         if threading.get_ident() != self._thread:

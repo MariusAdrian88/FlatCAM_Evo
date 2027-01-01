@@ -6,6 +6,11 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+31.12.2026
+
+Tcl and command line:
+- fixed: a Tcl command that had finished could wait for its whole timeout (5 minutes by default) and then fail with "'function' object is not connected"
+
 27.12.2026
 
 GCode Sender, machine profiles and levelling:
