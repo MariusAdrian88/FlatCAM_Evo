@@ -5,7 +5,7 @@
 ![Qt](https://img.shields.io/badge/GUI-PyQt6-green)
 ![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
 
-**FlatCAM Evo** is a free, open-source 2D CAM program to view, edit and make printed circuit boards (PCBs). It opens the files that a PCB design program makes: Gerber, Excellon, ODB++ jobs, but also board files of Altium, KiCad, Eagle, OrCAD/Allegro, DipTrace, Proteus, Cadstar, librePCB, gEDA, Pads and Sprint Layout.
+**FlatCAM Evo** is a free, open-source 2D CAM program to view, edit and make printed circuit boards (PCBs). It opens the files that a PCB design program makes: Gerber, Excellon, ODB++ jobs, but also board files of Altium, KiCad, Eagle, OrCAD/Allegro, DipTrace, Proteus, Cadstar, librePCB, gEDA, Pads and Sprint Layout. It is developed in Windows therefore it is a Windows OS - centric. While we do offer Ubuntu and macOS builds there is no warranty that all features and UI fits the design on Linux/macOS.
 - View and check: look at the board layer by layer or in 3D, measure distances, compare two versions of a file, and check the design rules before you make the board.
 - Edit: change pads, tracks, regions, drill holes and slots directly in the Gerber and Excellon files, without going back to the design program. You can also panelize boards and add teardrops, copper fills, fiducials and markers.
 - Make films for UV exposure: create positive or negative films for the photoresist, with scale correction for printer distortion and compensation for etching.
