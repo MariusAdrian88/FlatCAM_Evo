@@ -2336,12 +2336,12 @@ class App(QtCore.QObject):
                 self.regFK.register_keywords()
 
         self.distance_tool = Distance(self)
-        self.distance_tool.install(icon=QtGui.QIcon(self.resource_location + '/distance16.png'), pos=self.ui.menuedit,
+        self.distance_tool.install(icon=_icon_or_legacy(self, 'distance', 16, '/distance16.png'), pos=self.ui.menuedit,
                                    before=self.ui.menuedit_numeric_move,
                                    separator=False)
 
         self.distance_min_tool = ObjectDistance(self)
-        self.distance_min_tool.install(icon=QtGui.QIcon(self.resource_location + '/distance_min16.png'),
+        self.distance_min_tool.install(icon=_icon_or_legacy(self, 'distance_min', 16, '/distance_min16.png'),
                                        pos=self.ui.menuedit,
                                        before=self.ui.menuedit_numeric_move,
                                        separator=True)
@@ -2353,69 +2353,69 @@ class App(QtCore.QObject):
         machining_menu = self.ui.menu_plugins_machining
 
         self.dblsidedtool = DblSidedTool(self)
-        self.dblsidedtool.install(icon=QtGui.QIcon(self.resource_location + '/doubleside16.png'),
+        self.dblsidedtool.install(icon=_icon_or_legacy(self, 'doubleside', 16, '/doubleside16.png'),
                                   pos=fabrication_menu)
 
         self.align_objects_tool = AlignObjects(self)
-        self.align_objects_tool.install(icon=QtGui.QIcon(self.resource_location + '/align16.png'),
+        self.align_objects_tool.install(icon=_icon_or_legacy(self, 'align', 16, '/align16.png'),
                                         pos=fabrication_menu)
 
         self.extract_tool = ToolExtract(self)
-        self.extract_tool.install(icon=QtGui.QIcon(self.resource_location + '/extract32.png'), pos=fabrication_menu)
+        self.extract_tool.install(icon=_icon_or_legacy(self, 'extract', 32, '/extract32.png'), pos=fabrication_menu)
 
         self.panelize_tool = Panelize(self)
-        self.panelize_tool.install(icon=QtGui.QIcon(self.resource_location + '/panelize16.png'), pos=fabrication_menu)
+        self.panelize_tool.install(icon=_icon_or_legacy(self, 'panelize', 16, '/panelize16.png'), pos=fabrication_menu)
 
         self.film_tool = Film(self)
-        self.film_tool.install(icon=QtGui.QIcon(self.resource_location + '/film32.png'), pos=fabrication_menu)
+        self.film_tool.install(icon=_icon_or_legacy(self, 'film', 32, '/film32.png'), pos=fabrication_menu)
 
         self.paste_tool = SolderPaste(self)
-        self.paste_tool.install(icon=QtGui.QIcon(self.resource_location + '/solderpastebis32.png'),
+        self.paste_tool.install(icon=_icon_or_legacy(self, 'solderpastebis', 32, '/solderpastebis32.png'),
                                 pos=fabrication_menu, separator=True)
 
         self.calculator_tool = ToolCalculator(self)
-        self.calculator_tool.install(icon=QtGui.QIcon(self.resource_location + '/calculator32.png'),
+        self.calculator_tool.install(icon=_icon_or_legacy(self, 'calculator', 32, '/calculator32.png'),
                                      pos=fabrication_menu)
 
         self.sub_tool = ToolSub(self)
-        self.sub_tool.install(icon=QtGui.QIcon(self.resource_location + '/sub32.png'), pos=gerber_menu,
+        self.sub_tool.install(icon=_icon_or_legacy(self, 'sub', 32, '/sub32.png'), pos=gerber_menu,
                               separator=True)
 
         self.compare_tool = ToolCompare(self)
-        self.compare_tool.install(icon=QtGui.QIcon(self.resource_location + '/compare64.png'), pos=analysis_menu)
+        self.compare_tool.install(icon=_icon_or_legacy(self, 'compare', 64, '/compare64.png'), pos=analysis_menu)
 
         self.milled_check_tool = ToolMilledCheck(self)
-        self.milled_check_tool.install(icon=QtGui.QIcon(self.resource_location + '/rules32.png'),
+        self.milled_check_tool.install(icon=_icon_or_legacy(self, 'rules', 32, '/rules32.png'),
                                        pos=analysis_menu)
 
         self.rules_tool = RulesCheck(self)
-        self.rules_tool.install(icon=QtGui.QIcon(self.resource_location + '/rules32.png'), pos=analysis_menu)
+        self.rules_tool.install(icon=_icon_or_legacy(self, 'rules', 32, '/rules32.png'), pos=analysis_menu)
 
         self.optimal_tool = ToolOptimal(self)
         self.optimal_tool.install(icon=_icon_or_legacy(self, 'open_excellon', 32, '/open_excellon32.png'),
                                   pos=analysis_menu)
 
         self.move_tool = ToolMove(self)
-        self.move_tool.install(icon=QtGui.QIcon(self.resource_location + '/move16.png'), pos=self.ui.menuedit,
+        self.move_tool.install(icon=_icon_or_legacy(self, 'move', 16, '/move16.png'), pos=self.ui.menuedit,
                                before=self.ui.menuedit_numeric_move, separator=True)
 
         self.cutout_tool = CutOut(self)
-        self.cutout_tool.install(icon=QtGui.QIcon(self.resource_location + '/cut32.png'), pos=machining_menu)
+        self.cutout_tool.install(icon=_icon_or_legacy(self, 'cut', 32, '/cut32.png'), pos=machining_menu)
 
         self.ncclear_tool = ToolNcc(self)
-        self.ncclear_tool.install(icon=QtGui.QIcon(self.resource_location + '/ncc32.png'), pos=machining_menu)
+        self.ncclear_tool.install(icon=_icon_or_legacy(self, 'ncc', 32, '/ncc32.png'), pos=machining_menu)
 
         self.paint_tool = ToolPaint(self)
-        self.paint_tool.install(icon=QtGui.QIcon(self.resource_location + '/paint32.png'), pos=machining_menu)
+        self.paint_tool.install(icon=_icon_or_legacy(self, 'paint', 32, '/paint32.png'), pos=machining_menu)
 
         # the separator goes after Photo Carve: only the Sender comes after it
         self.photocarve_tool = ToolPhotoCarve(self)
-        self.photocarve_tool.install(icon=QtGui.QIcon(self.resource_location + '/photo_carving64.png'),
+        self.photocarve_tool.install(icon=_icon_or_legacy(self, 'photo_carving', 64, '/photo_carving64.png'),
                                      pos=machining_menu, separator=True)
 
         self.pcb_viewer_tool = ToolPCBViewer(self)
         self.geometry_viewer_tool = ToolGeometryViewer(self)
-        self.pcb_viewer_tool.install(icon=QtGui.QIcon(self.resource_location + '/3d_area32.png'),
+        self.pcb_viewer_tool.install(icon=_icon_or_legacy(self, '3d_area', 32, '/3d_area32.png'),
                                      pos=analysis_menu)
 
         # Isolation, Follow, Drilling and Milling go before Cutout, in the order of the work
@@ -2424,7 +2424,7 @@ class App(QtCore.QObject):
                                     before=self.cutout_tool.menuAction)
 
         self.follow_tool = ToolFollow(self)
-        self.follow_tool.install(icon=QtGui.QIcon(self.resource_location + '/follow32.png'), pos=machining_menu,
+        self.follow_tool.install(icon=_icon_or_legacy(self, 'follow', 32, '/follow32.png'), pos=machining_menu,
                                  before=self.cutout_tool.menuAction)
 
         self.drilling_tool = ToolDrilling(self)
@@ -2435,7 +2435,7 @@ class App(QtCore.QObject):
                                   pos=machining_menu, before=self.cutout_tool.menuAction)
 
         self.levelling_tool = ToolLevelling(self)
-        self.levelling_tool.install(icon=QtGui.QIcon(self.resource_location + '/level32.png'),
+        self.levelling_tool.install(icon=_icon_or_legacy(self, 'level', 32, '/level32.png'),
                                     pos=self.ui.menuoptions_experimental, separator=True)
 
         if self.kept_sender is not None:
@@ -2444,37 +2444,37 @@ class App(QtCore.QObject):
             self.grbl_sender_tool.set_project_collection(self.grbl_sender_tool._bound_collection, self.collection)
         else:
             self.grbl_sender_tool = ToolGCodeSender(self)
-        self.grbl_sender_tool.install(icon=QtGui.QIcon(self.resource_location + '/cnc32.png'),
+        self.grbl_sender_tool.install(icon=_icon_or_legacy(self, 'cnc', 32, '/cnc32.png'),
                                       pos=machining_menu)
 
         self.copper_thieving_tool = ToolCopperThieving(self)
-        self.copper_thieving_tool.install(icon=QtGui.QIcon(self.resource_location + '/copperfill32.png'),
+        self.copper_thieving_tool.install(icon=_icon_or_legacy(self, 'copperfill', 32, '/copperfill32.png'),
                                           pos=gerber_menu)
 
         self.fiducial_tool = ToolFiducials(self)
-        self.fiducial_tool.install(icon=QtGui.QIcon(self.resource_location + '/fiducials_32.png'), pos=gerber_menu)
+        self.fiducial_tool.install(icon=_icon_or_legacy(self, 'fiducials_', 32, '/fiducials_32.png'), pos=gerber_menu)
 
         self.qrcode_tool = QRCode(self)
-        self.qrcode_tool.install(icon=QtGui.QIcon(self.resource_location + '/qrcode32.png'), pos=gerber_menu)
+        self.qrcode_tool.install(icon=_icon_or_legacy(self, 'qrcode', 32, '/qrcode32.png'), pos=gerber_menu)
 
         self.punch_tool = ToolPunchGerber(self)
-        self.punch_tool.install(icon=QtGui.QIcon(self.resource_location + '/punch32.png'), pos=gerber_menu)
+        self.punch_tool.install(icon=_icon_or_legacy(self, 'punch', 32, '/punch32.png'), pos=gerber_menu)
 
         self.teardrops_tool = ToolTeardrops(self)
-        self.teardrops_tool.install(icon=QtGui.QIcon(self.resource_location + '/teardrop64.png'), pos=gerber_menu)
+        self.teardrops_tool.install(icon=_icon_or_legacy(self, 'teardrop', 64, '/teardrop64.png'), pos=gerber_menu)
 
         self.invert_tool = ToolInvertGerber(self)
-        self.invert_tool.install(icon=QtGui.QIcon(self.resource_location + '/invert32.png'), pos=gerber_menu)
+        self.invert_tool.install(icon=_icon_or_legacy(self, 'invert', 32, '/invert32.png'), pos=gerber_menu)
 
         self.markers_tool = ToolMarkers(self)
-        self.markers_tool.install(icon=QtGui.QIcon(self.resource_location + '/corners_32.png'), pos=gerber_menu)
+        self.markers_tool.install(icon=_icon_or_legacy(self, 'corners_', 32, '/corners_32.png'), pos=gerber_menu)
 
         self.etch_tool = ToolEtchCompensation(self)
-        self.etch_tool.install(icon=QtGui.QIcon(self.resource_location + '/etch_32.png'), pos=gerber_menu)
+        self.etch_tool.install(icon=_icon_or_legacy(self, 'etch_', 32, '/etch_32.png'), pos=gerber_menu)
 
         self.automation_tool = ToolAutomation(self)
         # in the Plugins menu itself, after the category submenus and directly above the TCL Shell entry
-        self.automation_tool.install(icon=QtGui.QIcon(self.resource_location + '/automation64.png'),
+        self.automation_tool.install(icon=_icon_or_legacy(self, 'automation', 64, '/automation64.png'),
                                      pos=self.ui.menu_plugins, before=self.ui.menu_plugins_shell)
 
         self.transform_tool = ToolTransform(self)
@@ -2482,11 +2482,11 @@ class App(QtCore.QObject):
                                     pos=self.ui.menuoptions, separator=True)
 
         self.report_tool = ObjectReport(self)
-        self.report_tool.install(icon=QtGui.QIcon(self.resource_location + '/properties32.png'),
+        self.report_tool.install(icon=_icon_or_legacy(self, 'properties', 32, '/properties32.png'),
                                  pos=self.ui.menuoptions)
 
         self.pdf_tool = ToolPDF(self)
-        self.pdf_tool.install(icon=QtGui.QIcon(self.resource_location + '/pdf32.png'),
+        self.pdf_tool.install(icon=_icon_or_legacy(self, 'pdf', 32, '/pdf32.png'),
                               pos=self.ui.menufileimport,
                               separator=True)
         # Keep one application-level PDFViewer across install_tools() reinstalls
@@ -2497,7 +2497,7 @@ class App(QtCore.QObject):
         try:
             if 'ToolImage' in globals():
                 self.image_tool = ToolImage(self)
-                self.image_tool.install(icon=QtGui.QIcon(self.resource_location + '/image32.png'),
+                self.image_tool.install(icon=_icon_or_legacy(self, 'image', 32, '/image32.png'),
                                         pos=self.ui.menufileimport,
                                         separator=True)
             else:
@@ -2640,7 +2640,7 @@ class App(QtCore.QObject):
         # re-add the TCL "Shell" action to the Plugins menu, after the category submenus, and reconnect it
         self.ui.menu_plugins.addSeparator()
         self.ui.menu_plugins_shell = self.ui.menu_plugins.addAction(
-            QtGui.QIcon(self.resource_location + '/shell16.png'), '%s\t%s' % (_('TCL Shell'), _('S')))
+            _icon_or_legacy(self, 'shell', 16, '/shell16.png'), '%s\t%s' % (_('TCL Shell'), _('S')))
         self.ui.menu_plugins_shell.triggered.connect(self.ui.toggle_shell_ui)
 
         # third install all of them
@@ -4875,7 +4875,7 @@ class App(QtCore.QObject):
                     self.log.error("Unsupported file type: %s" % recent["kind"])
 
         # Last action in Recent Files menu is one that Clear the content
-        clear_action_proj = QtGui.QAction(QtGui.QIcon(self.resource_location + '/trash32.png'),
+        clear_action_proj = QtGui.QAction(_icon_or_legacy(self, 'trash', 32, '/trash32.png'),
                                           (_("Clear Recent projects")), self)
         clear_action_proj.triggered.connect(reset_recent_projects)
         self.ui.recent_projects.addSeparator()
@@ -4902,7 +4902,7 @@ class App(QtCore.QObject):
                     self.log.error("Unsupported file type: %s" % recent["kind"])
 
         # Last action in Recent Files menu is one that Clear the content
-        clear_action = QtGui.QAction(QtGui.QIcon(self.resource_location + '/trash32.png'),
+        clear_action = QtGui.QAction(_icon_or_legacy(self, 'trash', 32, '/trash32.png'),
                                      (_("Clear Recent files")), self)
         clear_action.triggered.connect(reset_recent_files)
         self.ui.recent.addSeparator()
