@@ -54,6 +54,10 @@ Follow paths of Gerber objects:
 - fixed: Punch Gerber, Invert Gerber, the conversion of a Geometry or Excellon object to Gerber, and the import of an SVG or image file as Gerber also make objects with follow paths. Before, these objects had none
 - fixed: the Tcl commands for Invert Gerber, Etch Compensation and a new QRCode object keep the follow paths too. The Etch Compensation command also keeps the aperture macros and the region export setting of the source, like its plugin
 
+Tcl command qrcode:
+- fixed: a fractional -box_size is refused with an error, and nothing is created or changed. Before, the command drew the modules with only the whole part of the number, so -box_size 1.5 gave a code with gaps between its modules. The box size is a whole number, like in the QRCode plugin
+- fixed: a new object made with -output new has the region export setting, like the object made by the QRCode plugin
+
 Startup:
 - fixed: when opening a file from the Welcome screen, the workspace paints before the import starts to avoid a blank white window while loading a board
 

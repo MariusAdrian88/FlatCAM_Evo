@@ -481,6 +481,18 @@ def test_qrcode_source_cuts_copper_and_adds_the_code():
     command.execute({'data': 'hello', 'output': 'new', 'polarity': 'pos'}, [])
     _name, new = run_init(_app)
     assert len(new.follow_geometry) == len(new.tools[10]['geometry']) > 0  # one point per module
+    assert new.export_as_regions is True  # like the plugin: the apertures are 1% larger than the modules
+
+
+def test_qrcode_refuses_a_fractional_box_size():
+    command, app = make_qrcode()
+    args = {'data': 'hello', 'output': 'new'}
+    for size in (2.5, float('inf'), float('nan')):  # the QR library draws whole box sizes only
+        with pytest.raises(FCShell.TclErrorException, match='whole number'):
+            command.execute(dict(args, box_size=size), [])
+    app.app_obj.new_object.assert_not_called()
+    command.execute(dict(args, box_size=3.0), [])
+    app.app_obj.new_object.assert_called_once()
 
 
 @pytest.mark.slow

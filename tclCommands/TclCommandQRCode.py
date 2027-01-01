@@ -69,7 +69,7 @@ class TclCommandQRCode(TclCommand):
             ('y', 'Y coordinate of the anchor. Default 0.'),
             ('version', 'QR version 1..40. 0 means automatic.'),
             ('error', 'Error correction level: L, M, Q or H.'),
-            ('box_size', 'Size of a module in tenths of a millimeter (the plugin Box Size).'),
+            ('box_size', 'Size of a module in tenths of a millimeter, a whole number (the plugin Box Size).'),
             ('border', 'Border in modules (the quiet zone). Minimum 0.'),
             ('polarity', 'pos: the QR is copper. neg: the QR is cleared out of the copper.'),
             ('rounded', 's: square modules. r: rounded modules.'),
@@ -163,6 +163,10 @@ class TclCommandQRCode(TclCommand):
         if border < 0 or box_size <= 0 or not 0 <= version <= 40:
             self.raise_tcl_error(_("Invalid version, box size or border."))
             return 'fail'
+        if not box_size.is_integer():   # also nan and inf; the QR library draws whole box sizes only
+            self.raise_tcl_error('%s: %s' % (_("Box size must be a whole number"), box_size))
+            return 'fail'
+        box_size = int(box_size)
 
         units = str(getattr(self.app, 'app_units', 'MM')).upper()
         if output == 'source' and obj.obj_options.get('pcbdoc_import'):
@@ -245,6 +249,7 @@ class TclCommandQRCode(TclCommand):
             new_obj.solid_geometry = solid
             new_obj.follow_geometry = follow_of_tools(tools)
             new_obj.units = units
+            new_obj.export_as_regions = True    # the aperture is 1% larger than the modules
             try:
                 a, b, c, d = new_obj.bounds()
                 new_obj.obj_options['xmin'] = a
