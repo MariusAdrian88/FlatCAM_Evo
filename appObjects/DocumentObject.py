@@ -186,7 +186,8 @@ class DocumentObject(FlatCAMObj):
         self.ui.font_size_cb.setCurrentText(str(self._app_option('document_font_size')))
 
         self.rich_toolbar = RichTextToolbar(
-            self.document_editor_tab.code_editor, font_sizes=font_sizes, resource_location=self.ui.resource_loc)
+            self.document_editor_tab.code_editor, font_sizes=font_sizes, resource_location=self.ui.resource_loc,
+            app=self.app)
         self.document_editor_tab.add_toolbar_row(self.rich_toolbar)
 
         # both cases: the file dialogs of Linux match the patterns case-sensitively

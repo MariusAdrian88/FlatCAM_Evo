@@ -16,6 +16,7 @@ from vispy.scene.cameras.base_camera import BaseCamera
 # from vispy.scene.widgets import Widget as VisPyWidget
 from vispy.color import Color
 from appGUI.VisPyVisuals import GridLines
+from appGUI.canvas_colors import canvas_colors, is_dark_canvas
 from appGUI import shortcuts
 
 import os
@@ -43,34 +44,11 @@ class VisPyCanvas(scene.SceneCanvas):
         else:
             a_fsize = 6
 
-        if settings.contains("theme"):
-            theme = settings.value('theme', type=str)
-        else:
-            theme = 'default'
-
-        if settings.contains("dark_canvas"):
-            dark_canvas = settings.value('dark_canvas', type=bool)
-        else:
-            dark_canvas = False
-
-        if (theme == 'default' or theme == 'light') and not dark_canvas:
-            theme_color = Color('#FFFFFF')
-            tick_color = Color('#000000')
-            window_color = QPalette().color(QPalette.ColorRole.Window)
-            back_color = str(window_color.name())
-            if window_color.lightness() < 128:
-                # a dark window (Qt could not follow the theme): black ticks and numbers would not be readable
-                tick_color = Color('gray')
-        else:
-            if theme not in ['default', 'light']:
-                theme_color = Color('#202124')
-                back_color = Color('#202124')
-            else:
-                theme_color = Color('#000000')
-                back_color = Color('#000000')
-            tick_color = Color('gray')
-            # back_color = Color('#272822') # darker
-            # back_color = Color('#3c3f41') # lighter
+        theme_color, major_color, minor_color = canvas_colors(settings)
+        dark = is_dark_canvas(settings)
+        window_color = QPalette().color(QPalette.ColorRole.Window)
+        back_color = theme_color if dark else window_color.name()
+        tick_color = Color('gray' if dark or window_color.lightness() < 128 else 'black')
 
         self.central_widget.bgcolor = back_color
         self.central_widget.border_color = back_color
@@ -82,13 +60,15 @@ class VisPyCanvas(scene.SceneCanvas):
         top_padding.height_max = 0
 
         self.yaxis = scene.AxisWidget(
-            orientation='left', axis_color=tick_color, text_color=tick_color, font_size=a_fsize, axis_width=1
+            orientation='left', axis_color=tick_color, tick_color=tick_color, text_color=tick_color,
+            font_size=a_fsize, axis_width=1
         )
         # The tick labels sit beside their major tick, past the minor ticks (VisPyPatches.beside_tick_labels): the
         # vertical ones turned 90 degrees CCW. Each axis is as thick as its labels need, from the font metrics.
         self.yaxis.axis._text.rotation = -90
         self.xaxis = scene.AxisWidget(
-            orientation='bottom', axis_color=tick_color, text_color=tick_color, font_size=a_fsize, axis_width=1)
+            orientation='bottom', axis_color=tick_color, tick_color=tick_color, text_color=tick_color,
+            font_size=a_fsize, axis_width=1)
         font = QFont(self.xaxis.axis._text.face)
         font.setPointSizeF(self.xaxis.axis.tick_font_size)
         metrics = QFontMetricsF(font, self.native)
@@ -119,27 +99,8 @@ class VisPyCanvas(scene.SceneCanvas):
         self.xaxis.link_view(view)
         self.yaxis.link_view(view)
 
-        # grid1 = scene.GridLines(parent=view.scene, color='dimgray')
-        # grid1.set_gl_state(depth_test=False)
-
-        settings = QSettings("Open Source", "FlatCAM_EVO")
-        if settings.contains("theme"):
-            theme = settings.value('theme', type=str)
-        else:
-            theme = 'default'
-
-        if settings.contains("dark_canvas"):
-            dark_canvas = settings.value('dark_canvas', type=bool)
-        else:
-            dark_canvas = False
-
         self.view = view
-        if (theme == 'default' or theme == 'light') and not dark_canvas:
-            self.grid = GridLines(parent=self.view.scene, color='dimgray')
-        else:
-            self.grid = GridLines(parent=self.view.scene, color='#dededeff')
-            # the major lines were too bright on the dark canvas: dimmer, but still brighter than the minor lines
-            self.grid.set_major_scale(0.5)
+        self.grid = GridLines(parent=self.view.scene, color=major_color, minor_color=minor_color)
 
         self.grid.set_gl_state(depth_test=False)
 

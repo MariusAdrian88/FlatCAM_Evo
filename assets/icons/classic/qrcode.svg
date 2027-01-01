@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#24282d" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+  <g transform="translate(2 2) scale(.95238)" stroke-width="1" stroke-linecap="butt">
+    <path d="M.5.5h6v6h-6zM14.5.5h6v6h-6zM.5 14.5h6v6h-6z"/>
+    <path fill="#24282d" stroke="none" d="M2 2h3v3H2zM16 2h3v3h-3zM2 16h3v3H2zM8 0h2v3H8zM11 1h2v4h-2zM8 5h2v2H8zM0 8h3v2H0zM4 8h2v3H4zM7 8h3v2H7zM11 7h2v4h-2zM14 8h3v2h-3zM18 8h3v1h-3zM1 11h2v2H1zM6 12h4v2H6zM12 12h3v2h-3zM16 11h2v2h-2zM19 10h2v4h-2zM8 15h2v3H8zM11 14h1v3h-1zM13 15h2v2h-2zM16 14h2v4h-2zM19 16h2v2h-2zM9 19h3v2H9zM13 18h2v2h-2zM16 20h2v1h-2zM19 19h2v2h-2z"/>
+  </g>
+</svg>

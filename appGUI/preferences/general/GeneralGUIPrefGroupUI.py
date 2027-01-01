@@ -1,13 +1,11 @@
 
-from PyQt6 import QtWidgets, QtCore, QtGui
+from PyQt6 import QtWidgets, QtCore
 from PyQt6.QtCore import QSettings
-from pathlib import Path
-import re
 from appGUI.icon_fallback import icon_or_legacy
+from appCommon.IconTheme import icon_default_colors
 
 from appGUI.GUIElements import RadioSet, FCCheckBox, FCComboBox, FCSliderWithSpinner, FCColorEntry, FCLabel, \
-    GLay, FCFrame, FCButton, FCSpinner, FCMessageBox
-from appCommon.IconColors import recolor_icons
+    GLay, FCFrame, FCButton, FCSpinner, FCChoiceComboBox
 from appGUI.preferences.OptionsGroupUI import OptionsGroupUI
 from appTranslation import restart_program, confirm_job_restart
 from appDatabase import _database_option
@@ -60,13 +58,6 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
               "Dark: Dark mode")
         )
 
-        # Dark Canvas
-        self.dark_canvas_cb = FCCheckBox('%s' % _('Dark Canvas'))
-        self.dark_canvas_cb.setToolTip(
-            _("Check this box to force the use of dark canvas\n"
-              "even if a dark theme is not selected.")
-        )
-
         # Dim Text
         self.dim_text_cb = FCCheckBox('%s' % _('Dim text'))
         self.dim_text_cb.setToolTip(
@@ -75,10 +66,9 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
               "It is useful for the Dark theme and it has no effect on the Light theme.")
         )
 
-        grid0.addWidget(self.appearance_label, 0, 0, 1, 2)
+        grid0.addWidget(self.appearance_label, 0, 0)
+        grid0.addWidget(self.dim_text_cb, 0, 1, 1, 2)
         grid0.addWidget(self.appearance_radio, 1, 0, 1, 3)
-        grid0.addWidget(self.dark_canvas_cb, 2, 0)
-        grid0.addWidget(self.dim_text_cb, 2, 1, 1, 2)
 
         # Custom Title Bar
         self.custom_titlebar_cb = FCCheckBox('%s' % _('Custom Title Bar'))
@@ -153,10 +143,9 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
 
         # Set the current index for layout_combo
         q_settings = QSettings("Open Source", "FlatCAM_EVO")
-        if q_settings.contains("layout"):
-            layout = q_settings.value('layout', type=str)
-            idx = self.layout_combo.findText(layout)
-            self.layout_combo.setCurrentIndex(idx)
+        layout = q_settings.value('layout', 'minimal', type=str)
+        idx = self.layout_combo.findText(layout)
+        self.layout_combo.setCurrentIndex(idx)
 
         # Style selection
         self.style_label = FCLabel('%s:' % _('Qt Widget Style'))
@@ -230,6 +219,37 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
             _("Setting the Font Size for the entire application.")
         )
         grid0.addWidget(self.apply_app_font_size_btn, 18, 0, 1, 2)
+
+        # Canvas
+        self.layout.addWidget(FCLabel(_("Canvas"), bold=True))
+        canvas_frame = FCFrame()
+        self.layout.addWidget(canvas_frame)
+        canvas_grid = GLay(v_spacing=5, h_spacing=3)
+        canvas_frame.setLayout(canvas_grid)
+
+        color_icon = icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png')
+        self.canvas_color_light_entry = FCColorEntry(icon=color_icon)
+        self.canvas_color_dark_entry = FCColorEntry(icon=color_icon)
+        self.grid_major_color_light_entry = FCColorEntry(icon=color_icon)
+        self.grid_major_color_dark_entry = FCColorEntry(icon=color_icon)
+        self.grid_minor_color_light_entry = FCColorEntry(icon=color_icon)
+        self.grid_minor_color_dark_entry = FCColorEntry(icon=color_icon)
+
+        canvas_grid.addWidget(FCLabel(_("Light Theme"), bold=True), 0, 0, 1, 2)
+        canvas_grid.addWidget(FCLabel('%s:' % _("Canvas color")), 1, 0)
+        canvas_grid.addWidget(self.canvas_color_light_entry, 1, 1)
+        canvas_grid.addWidget(FCLabel('%s:' % _("Major grid")), 2, 0)
+        canvas_grid.addWidget(self.grid_major_color_light_entry, 2, 1)
+        canvas_grid.addWidget(FCLabel('%s:' % _("Minor grid")), 3, 0)
+        canvas_grid.addWidget(self.grid_minor_color_light_entry, 3, 1)
+
+        canvas_grid.addWidget(FCLabel(_("Dark Theme"), bold=True), 4, 0, 1, 2)
+        canvas_grid.addWidget(FCLabel('%s:' % _("Canvas color")), 5, 0)
+        canvas_grid.addWidget(self.canvas_color_dark_entry, 5, 1)
+        canvas_grid.addWidget(FCLabel('%s:' % _("Major grid")), 6, 0)
+        canvas_grid.addWidget(self.grid_major_color_dark_entry, 6, 1)
+        canvas_grid.addWidget(FCLabel('%s:' % _("Minor grid")), 7, 0)
+        canvas_grid.addWidget(self.grid_minor_color_dark_entry, 7, 1)
 
         # #############################################################################################################
         # Grid1 Frame
@@ -424,40 +444,39 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
         separator_line.setFrameShadow(QtWidgets.QFrame.Shadow.Sunken)
         grid1.addWidget(separator_line, 40, 0, 1, 2)
 
-        self.icon_color_label = FCLabel('%s' % _("Icons Color"), bold=True)
-        grid1.addWidget(self.icon_color_label, 41, 0, 1, 2)
+        grid1.addWidget(FCLabel(_("Icons set")), 42, 0)
+        self.icon_set_combo = FCChoiceComboBox([
+            {'label': _('Classic'), 'value': 'classic'},
+            {'label': _('Duotone'), 'value': 'duotone'}
+        ])
+        grid1.addWidget(self.icon_set_combo, 42, 1)
+        self.icon_color_light_entry = FCColorEntry(icon=color_icon)
+        self.icon_secondary_light_entry = FCColorEntry(icon=color_icon)
+        self.icon_color_dark_entry = FCColorEntry(icon=color_icon)
+        self.icon_secondary_dark_entry = FCColorEntry(icon=color_icon)
 
-        self.icon_settings_l_label = FCLabel('%s %s' % (_("Light"), _("Theme")), bold=True)
-        grid1.addWidget(self.icon_settings_l_label, 42, 0, 1, 2)
-        self.icon_color_l_label = FCLabel('%s:' % _('Color'))
-        self.icon_color_light_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
-        self.icon_color_light_entry.set_value(_database_option(self.app, 'global_icon_color_light'))
-        grid1.addWidget(self.icon_color_l_label, 44, 0)
-        grid1.addWidget(self.icon_color_light_entry, 44, 1)
-        self.icon_color_light_apply_btn = FCButton(_("Apply"))
-        grid1.addWidget(self.icon_color_light_apply_btn, 46, 0, 1, 2)
+        # Scope and profile locks control the entries; the icon set controls their parent.
+        for row, theme, primary, secondary in (
+                (43, _("Light"), self.icon_color_light_entry, self.icon_secondary_light_entry),
+                (49, _("Dark"), self.icon_color_dark_entry, self.icon_secondary_dark_entry)):
+            grid1.addWidget(FCLabel('%s %s' % (theme, _("Theme")), bold=True), row, 0, 1, 2)
+            grid1.addWidget(FCLabel('%s:' % _('Primary')), row + 1, 0)
+            grid1.addWidget(primary, row + 1, 1)
+            label = FCLabel('%s:' % _('Secondary'))
+            grid1.addWidget(label, row + 2, 0)
+            grid1.addWidget(secondary, row + 2, 1)
+        self.icon_set_combo.activated.connect(self.on_icon_set_selected)
+        self.icon_set_combo.set_value('classic')
 
         separator_line = QtWidgets.QFrame()
         separator_line.setFrameShape(QtWidgets.QFrame.Shape.HLine)
         separator_line.setFrameShadow(QtWidgets.QFrame.Shadow.Sunken)
         grid1.addWidget(separator_line, 48, 0, 1, 2)
 
-        self.icon_settings_d_label = FCLabel('%s %s' % (_("Dark"), _("Theme")), bold=True)
-        grid1.addWidget(self.icon_settings_d_label, 49, 0, 1, 2)
-        self.icon_color_d_label = FCLabel('%s:' % _('Color'))
-        self.icon_color_dark_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
-        self.icon_color_dark_entry.set_value(_database_option(self.app, 'global_icon_color_dark'))
-        grid1.addWidget(self.icon_color_d_label, 51, 0)
-        grid1.addWidget(self.icon_color_dark_entry, 51, 1)
-        self.icon_color_dark_apply_btn = FCButton(_("Apply"))
-        grid1.addWidget(self.icon_color_dark_apply_btn, 53, 0, 1, 2)
-
-        icon_tooltip = _("Recolor single-color icons in this theme's resource files.\n"
-                         "Mixed-color icons, Project Tab icons and status indicators are protected.\n"
-                         "Transparency is preserved; the color picker's alpha value is ignored.\n"
+        icon_tooltip = _("Primary colors the main shapes. Secondary colors details on selected icons.\n"
                          "Changes become visible after restarting the application.")
-        for widget in (self.icon_color_light_entry, self.icon_color_dark_entry,
-                       self.icon_color_light_apply_btn, self.icon_color_dark_apply_btn):
+        for widget in (self.icon_set_combo, self.icon_color_light_entry, self.icon_color_dark_entry,
+                       self.icon_secondary_light_entry, self.icon_secondary_dark_entry):
             widget.setToolTip(icon_tooltip)
 
         # Project autohide CB
@@ -481,7 +500,7 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
             _("When checked, on new object creation, switch to Properties."))
         grid0.addWidget(self.object_autoswitch_cb, row + 1, 1, 1, 2)
 
-        GLay.set_common_column_size([grid0, grid1], 0)
+        GLay.set_common_column_size([grid0, canvas_grid, grid1], 0)
 
         self.layout.addStretch()
 
@@ -511,11 +530,6 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
         self.proj_color_dark_entry.editingFinished.connect(self.on_proj_color_dark_entry)
         self.proj_color_dis_dark_entry.editingFinished.connect(self.on_proj_color_dis_dark_entry)
 
-        self.icon_color_light_apply_btn.clicked.connect(
-            lambda: self.on_icon_color_apply('light', self.icon_color_light_entry.get_value()))
-        self.icon_color_dark_apply_btn.clicked.connect(
-            lambda: self.on_icon_color_apply('dark', self.icon_color_dark_entry.get_value()))
-
         self.layout_combo.activated.connect(self.app.on_layout)
 
         self.apply_app_font_size_btn.clicked.connect(
@@ -527,49 +541,14 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
             font_size = int(q_settings.value("font_size", type=str))  # noqa
             self.app_font_size_entry.set_value(font_size)
 
-    def on_icon_color_apply(self, theme, value):
-        if (theme not in ('light', 'dark') or not isinstance(value, str) or
-                re.fullmatch(r'#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?', value) is None):
-            self.app.inform.emit('[ERROR_NOTCL] %s' % _("Enter a valid hex color in #RRGGBB format."))
-            return
-        color = value[:7].lower()
-        directory = Path(self.app.resource_location)
-        if directory.name == 'dark_resources':
-            directory = directory.parent
-        if theme == 'dark':
-            directory /= 'dark_resources'
-
-        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
-        try:
-            count = recolor_icons(directory, color)
-        except (OSError, ValueError) as error:
-            self.app.log.error('Icon recoloring failed: %s', error)
-            self.app.inform.emit('[ERROR_NOTCL] %s %s' % (_("Could not recolor icons."), str(error)))
-            return
-        finally:
-            QtWidgets.QApplication.restoreOverrideCursor()
-
-        key = 'global_icon_color_%s' % theme
-        self.app.options[key] = color
-        self.app.defaults[key] = color
-        self.app.defaults.current_defaults[key] = color
-        getattr(self, 'icon_color_%s_entry' % theme).set_value(color)
-        self.app.preferencesUiManager.save_defaults(silent=True)
-        if self.app.ui.title_bar is not None and theme == _database_option(self.app, 'global_theme'):
-            self.app.ui.title_bar.reload_view_icons()
-        self.app.inform.emit('[success] %s %s' % (_("Icons recolored:"), count))
-
-        msgbox = FCMessageBox(parent=self.app.ui)
-        msgbox.setWindowTitle(_("Restart application"))
-        msgbox.setText(_("The icon color will be visible after restarting the application."))
-        msgbox.setInformativeText(_("Restart now?"))
-        msgbox.setIcon(QtWidgets.QMessageBox.Icon.Question)
-        bt_yes = msgbox.addButton(_('Yes'), QtWidgets.QMessageBox.ButtonRole.YesRole)
-        bt_later = msgbox.addButton(_('Later'), QtWidgets.QMessageBox.ButtonRole.NoRole)
-        msgbox.setDefaultButton(bt_later)
-        msgbox.exec()
-        if msgbox.clickedButton() == bt_yes:
-            self.app.on_app_restart()
+    def on_icon_set_selected(self, index):
+        icon_set = self.icon_set_combo.itemData(index)
+        for theme, primary, secondary in (
+                ('light', self.icon_color_light_entry, self.icon_secondary_light_entry),
+                ('dark', self.icon_color_dark_entry, self.icon_secondary_dark_entry)):
+            ink, accent = icon_default_colors(icon_set, theme)
+            primary.set_value(ink)
+            secondary.set_value(accent)
 
     def update_title_bar_options(self):
         """The hamburger button exists only in the custom title bar, the File button only next to the hamburger one."""

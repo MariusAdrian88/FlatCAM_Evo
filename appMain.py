@@ -50,6 +50,7 @@ from typing import Union
 # ###################################      Imports part of FlatCAM       #############################################
 # App appGUI
 from appGUI.PlotCanvas import PlotCanvas
+from appGUI.canvas_colors import CANVAS_DEFAULTS, is_dark_canvas
 from appGUI.VisPyVisuals import log_graphics_context
 from appGUI.NullCanvas import NullCanvas
 from appGUI.WindowEdge import WindowEdgeFilter
@@ -1153,21 +1154,24 @@ class App(QtCore.QObject):
         theme_settings.setValue("appearance", app_option(self, 'global_appearance'))
         theme_settings.setValue("styling", app_option(self, 'global_styling'))
         theme_settings.setValue("theme", app_option(self, 'global_theme'))
-        theme_settings.setValue("dark_canvas", app_option(self, 'global_dark_canvas'))
+        for key in CANVAS_DEFAULTS:
+            theme_settings.setValue(key, app_option(self, 'global_' + key))
 
         if app_option(self, 'global_cursor_color_enabled'):
             self.cursor_color_3D = app_option(self, 'global_cursor_color')
         else:
-            self.cursor_color_3D = (
-                'black'
-                if self._current_theme in ('light', 'default')
-                   and not app_option(self, 'global_dark_canvas')
-                else 'gray'
-            )
+            self.cursor_color_3D = 'gray' if is_dark_canvas(theme_settings) else 'black'
 
         # update the 'options' dict with the setting in QSetting
         # ponytail: this is a no-op, keeping for compatibility
         self.options['global_theme'] = app_option(self, 'global_theme')
+
+        # Snapshot restart-only preferences before the first widgets request icons.
+        from appCommon.IconTheme import ICON_NAMES_BY_SIZE, IconThemeResolver
+        self._icon_resolver = IconThemeResolver(options=self.options)
+        for size, names in ICON_NAMES_BY_SIZE.items():
+            for name in names:
+                self.get_icon(name, size)
 
         # ########################
         self.ui = MainGUI(self)
@@ -1450,7 +1454,7 @@ class App(QtCore.QObject):
             self.preferencesUiManager.save_defaults(silent=True)
         else:
             q_settings = QSettings("Open Source", "FlatCAM_EVO")
-            layout = q_settings.value('layout', 'standard', type=str)
+            layout = q_settings.value('layout', self.options.get('global_layout', 'minimal'), type=str)
             self.options['global_layout'] = layout
             if layout in ('compact', 'minimal'):
                 # Keep a valid custom arrangement; use the preset only as a fallback.
@@ -1745,7 +1749,7 @@ class App(QtCore.QObject):
         """
         if not hasattr(self, '_icon_resolver') or self._icon_resolver is None:
             from appCommon.IconTheme import IconThemeResolver
-            self._icon_resolver = IconThemeResolver()
+            self._icon_resolver = IconThemeResolver(options=getattr(self, 'options', None))
         theme = getattr(self, '_current_theme', 'light') or 'light'
         dpr = 1.0
         screen = self.qapp.primaryScreen() if getattr(self, 'qapp', None) is not None else None
@@ -1819,8 +1823,8 @@ class App(QtCore.QObject):
     def apply_dim_text(self, enabled):
         """
         Show the GUI text that has no color of its own in a darker gray instead of the bright white of the Dark theme.
-        Only the base text color changes: the palette text roles and the color of the base 'QWidget' rule of the
-        custom stylesheet. Widgets with their own palette or stylesheet color and the Light theme are not changed.
+        Change the palette text roles and the base text color of the custom stylesheet.
+        The native Windows style also needs an explicit rule for controls that paint their own text.
 
         :param enabled: True to dim the text, False to restore the theme colors
         :return: None
@@ -1840,6 +1844,10 @@ class App(QtCore.QObject):
                     palette.setColor(group, role, color)
             sheet = re.sub(r'(?m)(^QWidget\s*\{[^}]*?\n\s*color:\s*)[^;]+', r'\g<1>%s' % color.name(), sheet,
                            count=1)
+            if not sheet and sys.platform == 'win32':
+                # Windows 11 paints these labels white even with a dimmed application palette.
+                sheet = ('QToolButton:enabled, QTabBar:enabled, QMenuBar:enabled, QMenu:enabled '
+                         '{ color: %s; }' % color.name())
 
         self.qapp.setPalette(palette)
         if sheet != self.qapp.styleSheet():
@@ -4687,44 +4695,37 @@ class App(QtCore.QObject):
         """
         from appGUI.WelcomeDialog import unique_recent
 
-        def _icon_or_path(name, size, fallback):
-            get_icon = getattr(self, 'get_icon', None)
-            if callable(get_icon):
-                icon = get_icon(name, size)
-                if isinstance(icon, QtGui.QIcon):
-                    return icon
-            return self.resource_location + fallback
-
+        board_icon = _icon_or_legacy(self, 'import_pcb', 16, '/flatcam_icon16.png')
+        geometry_icon = _icon_or_legacy(self, 'geometry', 16, '/geometry16.png')
         icons = {
-            "gerber": self.resource_location + "/flatcam_icon16.png",
-            "pcbdoc": self.resource_location + "/flatcam_icon16.png",
-            "cspcbdoc": self.resource_location + "/flatcam_icon16.png",
-            "proteus": self.resource_location + "/flatcam_icon16.png",
-            "kicad_pcb": self.resource_location + "/flatcam_icon16.png",
-            "sprint_lay6": self.resource_location + "/flatcam_icon16.png",
-            "eagle_brd": self.resource_location + "/flatcam_icon16.png",
-            "allegro_brd": self.resource_location + "/flatcam_icon16.png",
-            "diptrace": self.resource_location + "/flatcam_icon16.png",
-            "target3001": self.resource_location + "/flatcam_icon16.png",
-            "cadstar": self.resource_location + "/flatcam_icon16.png",
-            "geda_pcb": self.resource_location + "/flatcam_icon16.png",
-            "pads": self.resource_location + "/flatcam_icon16.png",
-            "odb": self.resource_location + "/flatcam_icon16.png",
-            "ipc2581": self.resource_location + "/flatcam_icon16.png",
-            "easyeda_pro": self.resource_location + "/flatcam_icon16.png",
-            "librepcb": self.resource_location + "/flatcam_icon16.png",
-            "excellon": _icon_or_path('drill', 16, "/drill16.png"),
-            'geometry': self.resource_location + "/geometry16.png",
-            "cncjob": self.resource_location + "/cnc16.png",
-            "script": self.resource_location + "/script_new24.png",
-            "document": _icon_or_path('notes16_1', 16, "/notes16_1.png"),
-            "project": _icon_or_path('project', 16, "/project16.png"),
-            "svg": self.resource_location + "/geometry16.png",
-            "dxf": self.resource_location + "/dxf16.png",
-            "pdf": self.resource_location + "/pdf32.png",
-            "image": self.resource_location + "/image16.png",
-            "hpgl2": self.resource_location + "/geometry16.png"
-
+            "gerber": _icon_or_legacy(self, 'open_gerber', 16, '/flatcam_icon16.png'),
+            "pcbdoc": board_icon,
+            "cspcbdoc": board_icon,
+            "proteus": board_icon,
+            "kicad_pcb": board_icon,
+            "sprint_lay6": board_icon,
+            "eagle_brd": board_icon,
+            "allegro_brd": board_icon,
+            "diptrace": board_icon,
+            "target3001": board_icon,
+            "cadstar": board_icon,
+            "geda_pcb": board_icon,
+            "pads": board_icon,
+            "odb": board_icon,
+            "ipc2581": board_icon,
+            "easyeda_pro": board_icon,
+            "librepcb": board_icon,
+            "excellon": _icon_or_legacy(self, 'drill', 16, '/drill16.png'),
+            "geometry": geometry_icon,
+            "cncjob": _icon_or_legacy(self, 'cnc', 16, '/cnc16.png'),
+            "script": _icon_or_legacy(self, 'script_new', 24, '/script_new24.png'),
+            "document": _icon_or_legacy(self, 'notes16_1', 16, '/notes16_1.png'),
+            "project": _icon_or_legacy(self, 'project', 16, '/project16.png'),
+            "svg": _icon_or_legacy(self, 'svg', 16, '/geometry16.png'),
+            "dxf": _icon_or_legacy(self, 'dxf', 16, '/dxf16.png'),
+            "pdf": _icon_or_legacy(self, 'pdf', 32, '/pdf32.png'),
+            "image": _icon_or_legacy(self, 'image', 16, '/image16.png'),
+            "hpgl2": geometry_icon
         }
 
         try:
@@ -4861,8 +4862,7 @@ class App(QtCore.QObject):
 
             if recent['kind'] == 'project':
                 try:
-                    _recent_icon = icons[recent["kind"]]
-                    action = QtGui.QAction(_recent_icon if isinstance(_recent_icon, QtGui.QIcon) else QtGui.QIcon(_recent_icon), filename, self)
+                    action = QtGui.QAction(icons[recent["kind"]], filename, self)
                     action.setToolTip(recent['filename'])
 
                     # Attach callback
@@ -4888,8 +4888,7 @@ class App(QtCore.QObject):
 
             if recent['kind'] != 'project':
                 try:
-                    _recent_icon = icons[recent["kind"]]
-                    action = QtGui.QAction(_recent_icon if isinstance(_recent_icon, QtGui.QIcon) else QtGui.QIcon(_recent_icon), filename, self)
+                    action = QtGui.QAction(icons[recent["kind"]], filename, self)
                     action.setToolTip(recent['filename'])
 
                     # Attach callback

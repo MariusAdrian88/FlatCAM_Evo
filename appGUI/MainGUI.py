@@ -531,7 +531,8 @@ class MainGUI(QtWidgets.QMainWindow):
         # ############################ EDIT -> CONVERSION ######################################################
         # Separator
         self.menuedit.addSeparator()
-        self.menuedit_convert_units = self.menuedit.addAction(_('Convert Project Units…'))
+        self.menuedit_convert_units = self.menuedit.addAction(
+            icon_or_legacy(self.app, 'convert_units', 24, '/convert24.png'), _('Convert Project Units…'))
         self.menuedit_convert = self.menuedit.addMenu(
             icon_or_legacy(self.app, 'convert', 24, '/convert24.png'), _('Conversion'))
 
@@ -665,7 +666,7 @@ class MainGUI(QtWidgets.QMainWindow):
             icon_or_legacy(self.app, 'experiment', 32, '/experiment32.png'), _('Experimental'))
 
         self.menuoptions_experimental_3D_area = self.menuoptions_experimental.addAction(
-            icon_or_legacy(self.app, '3D_area', 32, '/3D_area32.png'),
+            icon_or_legacy(self.app, '3d_area_menu', 32, '/3D_area32.png'),
             '%s\t%s' % (_('3D Area'), ''))
         # Separator
         self.menuoptions.addSeparator()
@@ -1723,7 +1724,7 @@ class MainGUI(QtWidgets.QMainWindow):
 
         self.hud_label = FCLabel()
         self.hud_label.setToolTip(_("HUD (Heads up display)"))
-        self.hud_label.setPixmap(QtGui.QPixmap(self.app.resource_location + '/hud18.png'))
+        self.hud_label.setPixmap(icon_or_legacy(self.app, 'hud', 18, '/hud18.png').pixmap(18, 18))
         self.status_toolbar.addWidget(self.hud_label)
         self.status_toolbar.addWidget(FCLabel(" "))
 
@@ -2282,10 +2283,11 @@ class MainGUI(QtWidgets.QMainWindow):
             self.geo_edit_toolbar.setDisabled(True)
             self.grb_edit_toolbar.setDisabled(True)
 
-            q_settings.setValue('layout', "standard")
+            layout = self.app.options.get('global_layout', 'minimal')
+            q_settings.setValue('layout', layout)
             # This will write the setting to the platform specific storage.
             del q_settings
-            self.app.log.debug("MainGUI.__init__() --> UI layout restored from options. QSettings set to 'standard'")
+            self.app.log.debug("MainGUI.__init__() --> UI layout restored from options. Layout = %s" % str(layout))
 
         self.setGeometry(win_geo[0], win_geo[1], win_geo[2], win_geo[3])
         self.app.log.debug("MainGUI.__init__() --> UI state restored from QSettings.")

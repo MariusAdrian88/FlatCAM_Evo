@@ -9,6 +9,7 @@ from appCommon.DataPath import CURRENT_DEFAULTS_FILENAME
 from appCommon.PhotoCarveDefaults import DEFAULTS as PHOTOCARVE_DEFAULTS
 from appCommon.units_registry import convert_options as convert_length_options, normalize_units
 from appCommon.units_registry import CONVERTED_KINDS, convert_value, kind_of, unit_factor
+from appGUI.canvas_colors import CANVAS_DEFAULTS
 from camlib import to_dict, Geometry, factory_fallback
 import json
 import logging
@@ -236,7 +237,7 @@ class AppDefaults:
         # General GUI Preferences
         "global_appearance": 'light',
         "global_styling": 'default',
-        "global_dark_canvas": False,
+        **{'global_' + key: color for key, color in CANVAS_DEFAULTS.items()},
         "global_dim_text": True,
         "global_theme": 'light',
         # the custom title bar is on by default only on Windows; macOS and Linux keep the native window decorations
@@ -246,7 +247,7 @@ class AppDefaults:
         # the File menu has its own button before the hamburger button, while the menu is collapsed
         "global_titlebar_file_menu": True,
 
-        "global_layout": "compact",
+        "global_layout": "minimal",
         "global_hover_shape": False,
         "global_selection_shape": True,
         "global_selection_shape_as_line": False,
@@ -265,9 +266,12 @@ class AppDefaults:
         "global_proj_item_color_dark": '#AAAAAAFF',
         "global_proj_item_dis_color_dark": '#4a4a4aFF',
 
-        # UI icon colors (Project Tab icons and status indicators are separate)
+        # UI icons (Project Tab icons and status indicators are separate)
+        "global_icon_set": 'classic',
         "global_icon_color_light": '#4d4d4d',
         "global_icon_color_dark": '#9AA0A6',
+        "global_icon_secondary_light": '#4d4d4d',
+        "global_icon_secondary_dark": '#9AA0A6',
 
         "global_project_autohide": True,
         "global_object_autohide": True,
@@ -1399,6 +1403,9 @@ class AppDefaults:
         # ponytail: strip obsolete 'version' field before saving
         data = dict(self.defaults)
         data.pop('version', None)
+        # Distinguish an explicit black background from the first Canvas palette's default.
+        if data.get('global_canvas_color_dark') == '#000000FF':
+            data['canvas_black_selected'] = True
         if preference_backup:
             data.pop('tools_grbl_pendant_token', None)
         if normalize_units(data.get('units')) == 'IN':
@@ -1608,6 +1615,16 @@ class AppDefaults:
         # ponytail: strip obsolete 'version' field from loaded data
         defaults.pop('version', None)
         defaults.pop('global_graphic_engine', None)
+        if defaults.pop('global_dark_canvas', False):
+            # Dark Canvas forced a black background even with a light interface.
+            defaults.setdefault('global_canvas_color_light', '#000000FF')
+            defaults.setdefault('global_grid_major_color_light', CANVAS_DEFAULTS['grid_major_color_dark'])
+            defaults.setdefault('global_grid_minor_color_light', CANVAS_DEFAULTS['grid_minor_color_dark'])
+        if (not defaults.pop('canvas_black_selected', False)
+                and defaults.get('global_canvas_color_dark') == '#000000FF'
+                and defaults.get('global_grid_major_color_dark') == '#DEDEDE6C'
+                and defaults.get('global_grid_minor_color_dark') == '#DEDEDE42'):
+            defaults.pop('global_canvas_color_dark')
         defaults.pop('global_autosave', None)
         defaults.pop('global_autosave_timeout', None)
         _migrate_depth_strategy(defaults)
@@ -1760,6 +1777,7 @@ class AppOptions:
         self.app_defaults = defaults
         self.baseline = deepcopy(dict(baseline)) if baseline is not None else {}
         self.baseline.pop('global_graphic_engine', None)
+        self.baseline.pop('global_dark_canvas', None)
         if baseline is not None:
             self.options.update(deepcopy(self._own(self.baseline)))
             self.current_options = deepcopy(dict(self.options))
@@ -1965,12 +1983,14 @@ class AppOptions:
 
         _migrate_depth_strategy(options)
         options.pop('global_graphic_engine', None)
+        options.pop('global_dark_canvas', None)
         if keep_project_units and self.app_defaults is not None:
             return self._load_import(options, include_app_keys)
 
         if baseline is not None:
             self.baseline = deepcopy(dict(baseline))
         self.baseline.pop('global_graphic_engine', None)
+        self.baseline.pop('global_dark_canvas', None)
 
         # Save the resulting defaults
         self.options.clear()

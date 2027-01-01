@@ -15,6 +15,7 @@ changes; a pan alone keeps it.
 import math
 
 import numpy as np
+from appGUI.canvas_colors import is_dark_canvas
 
 # Average advance of the glyphs of the VisPy text face (OpenSans), in em. The text width is estimated from these:
 # the true measure needs the font atlas of the GL context.
@@ -191,11 +192,9 @@ class DimensionLines:
         try:
             from PyQt6.QtCore import QSettings
             settings = QSettings("Open Source", "FlatCAM_EVO")
-            theme = settings.value('theme', type=str) if settings.contains("theme") else 'default'
-            dark_canvas = settings.value('dark_canvas', type=bool) if settings.contains("dark_canvas") else False
+            return 'white' if is_dark_canvas(settings) else 'black'
         except Exception:
             return 'black'
-        return 'black' if (theme in ('default', 'light') and not dark_canvas) else 'white'
 
     def _px_per_unit(self):
         # scene -> view box pixels (logical pixels, as the text size); the view is square (aspect 1)

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#24282d" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><g transform="matrix(0.960960961 0 0 0.960960961 0.07807807808 0.8588588589)">
+  <path stroke-linejoin="round" d="M6.5 2.75H14l5 5v11.5q0 2-2 2H7q-2 0-2-2V4.5q0-1.75 1.5-1.75z"/>
+  <path fill="#24282d" d="M14 3v4.75h4.75z"/>
+  <path stroke-width=".85" d="M8 18c3-2 5-8 4-9s-2 0-1 2c1 3 3 5 5 5s1-2-1-1.5C10 15 6 17 8 18z"/>
+</g></svg>

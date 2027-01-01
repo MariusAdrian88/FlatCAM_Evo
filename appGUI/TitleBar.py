@@ -221,12 +221,21 @@ class WindowControlButton(QtWidgets.QToolButton):
             painter.drawRect(QtCore.QRectF(x, y, 9, 9))
 
 
-class MenuButton(QtWidgets.QToolButton):
+class TitleIconButton(QtWidgets.QToolButton):
+    icon_ink = None
+
+    def drawing_color(self):
+        if self.isEnabled() and self.icon_ink is not None:
+            return self.icon_ink
+        return self.palette().color(QtGui.QPalette.ColorRole.ButtonText)
+
+
+class MenuButton(TitleIconButton):
     def paintEvent(self, event):
         super().paintEvent(event)
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.ColorRole.ButtonText), 0.8))
+        painter.setPen(QtGui.QPen(self.drawing_color(), 0.8))
         width = self.iconSize().width()
         x = (self.width() - width) / 2
         y = (self.height() - width * 0.75) / 2
@@ -235,14 +244,14 @@ class MenuButton(QtWidgets.QToolButton):
             painter.drawLine(QtCore.QPointF(x, offset), QtCore.QPointF(x + width, offset))
 
 
-class FileMenuButton(QtWidgets.QToolButton):
-    """The File menu as a button with a document icon, drawn in the text color of the theme."""
+class FileMenuButton(TitleIconButton):
+    """The File menu as a button with a document icon."""
 
     def paintEvent(self, event):
         super().paintEvent(event)
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.ColorRole.ButtonText), 0.8))
+        painter.setPen(QtGui.QPen(self.drawing_color(), 0.8))
         # a page of 9 x 10 pixels at the 12 px icon size, on the middle of the pixels: a blurred outline looks smaller.
         # Its bottom edge is on the last line of MenuButton.
         size = self.iconSize().width()
@@ -265,7 +274,7 @@ class CornerMenuButton(MenuButton):
         return QtCore.QSize(30, 24)
 
 
-class NotebookButton(QtWidgets.QToolButton):
+class NotebookButton(TitleIconButton):
     def paintEvent(self, event):
         option = QtWidgets.QStyleOptionToolButton()
         self.initStyleOption(option)
@@ -274,7 +283,7 @@ class NotebookButton(QtWidgets.QToolButton):
         painter = QtWidgets.QStylePainter(self)
         painter.drawComplexControl(QtWidgets.QStyle.ComplexControl.CC_ToolButton, option)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        color = self.palette().color(QtGui.QPalette.ColorRole.ButtonText)
+        color = self.drawing_color()
         painter.setPen(QtGui.QPen(color, 0.8))
         scale = self.iconSize().width() / 16.0
         painter.translate(self.width() / 2, self.height() / 2)
@@ -567,12 +576,20 @@ class TitleBar(QtWidgets.QWidget):
         self.update_window_state()
 
     def reload_view_icons(self):
-        """Load the icon files again: they are recolored in place."""
-        location = self.window().app.resource_location
-        for key, button in self.view_buttons.items():
-            if key != 'workspace':
-                size = 18 if key == 'preferences' else 64
-                button.setIcon(QtGui.QIcon('%s/titlebar_%s%d.png' % (location, key, size)))
+        """Tint the original title bar glyphs without changing their outlines."""
+        app = self.window().app
+        ink = icon_color(app)
+        for key, size in (('axis', 64), ('hud', 64), ('preferences', 18)):
+            pixmap = QtGui.QPixmap('%s/titlebar_%s%d.png' % (app.resource_location, key, size))
+            if not pixmap.isNull():
+                painter = QtGui.QPainter(pixmap)
+                painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_SourceIn)
+                painter.fillRect(pixmap.rect(), ink)
+                painter.end()
+            self.view_buttons[key].setIcon(QtGui.QIcon(pixmap))
+        for button in (self.notebook_button, self.file_button, self.menu_button, self.fullscreen_menu_button):
+            button.icon_ink = ink
+            button.update()
         self.set_workspace_name(self.workspace_name)
 
     def set_workspace_name(self, name):

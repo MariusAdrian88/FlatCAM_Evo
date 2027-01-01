@@ -2006,7 +2006,7 @@ class GridLinesVisual(VisPyGridLinesVisual):
         }
     """)
 
-    def __init__(self, scale=(1, 1), color='w', **kwargs):
+    def __init__(self, scale=(1, 1), color='w', minor_color='w', **kwargs):
         super(GridLinesVisual, self).__init__(scale=scale, color=color, **kwargs)
         # Use the actual projected plane footprint, not a constant-depth slice.
         # With the axis lines on, skip the grid lines at X=0 and Y=0; they show beside the axis at some zooms.
@@ -2019,32 +2019,28 @@ class GridLinesVisual(VisPyGridLinesVisual):
             '        if (abs(local_pos.x) < 2. * px.x) { x_alpha = 0.; }\n'
             '        if (abs(local_pos.y) < 2. * px.y) { y_alpha = 0.; }\n'
             '    }\n'
+            '    if (max(x_alpha, y_alpha) <= 0.) { discard; }\n'
             '    float alpha = (((log(max(x_alpha, y_alpha))/log(10.)) + 2.) / 3.);'
         ).replace(
-            # the levels differ only in alpha: up to about 0.59 for the major lines, 0.26 for the minor ones. The part
-            # above the minor level is scaled, so the major levels get dimmer, keep their order and stay brighter than
-            # the minor lines (the border of bounded grids is set after this and stays opaque).
-            '    if (alpha == 0.) {\n        discard;\n    }\n',
-            '    if (alpha == 0.) {\n        discard;\n    }\n'
-            '    if (alpha > 0.26) { alpha = 0.26 + (alpha - 0.26) * $major_scale; }\n'
+            # VisPy fades lines in as zoom changes. Map the old minor and peak
+            # intensities to the configured colors, including their opacity.
+            'return vec4($color.rgb, $color.a * alpha);',
+            'if (alpha == 1.) { return vec4($color.rgb, 1.); }\n'
+            '    float level = clamp((alpha - 0.26) / (0.592717 - 0.26), 0., 1.);\n'
+            '    vec4 line = mix($minor_color, $color, level);\n'
+            '    line.a *= clamp(alpha / 0.26, 0., 1.);\n'
+            '    return line;'
         ))
         self._grid_color_fn['color'] = Color(color).rgba
+        self._grid_color_fn['minor_color'] = Color(minor_color).rgba
         self._grid_color_fn['scale'] = scale
         self._grid_color_fn['hide_axes'] = 0.0
-        self._grid_color_fn['major_scale'] = 1.0
         self.shared_program.frag['get_data'] = self._grid_color_fn
-
-    def set_major_scale(self, factor):
-        """Scale of the alpha above the minor-line level: below 1 the major lines get dimmer, the minor ones stay."""
-        self._grid_color_fn['major_scale'] = float(factor)
-        self.update()
 
     @property
     def major_line_color(self):
         """RGBA of the brightest major lines, for lines that must look like a part of the grid."""
-        r, g, b, a = self._grid_color_fn['color'].value
-        # 0.59 is the highest alpha of a level in the shader, 0.26 the one of the minor lines
-        return r, g, b, a * (0.26 + (0.59 - 0.26) * self._grid_color_fn['major_scale'].value)
+        return tuple(self._grid_color_fn['color'].value)
 
     def set_hide_axes(self, state):
         self._grid_color_fn['hide_axes'] = 1.0 if state else 0.0

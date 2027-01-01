@@ -19,6 +19,7 @@ from vispy.util.quaternion import Quaternion
 from vispy.color import Color
 from vispy.visuals.markers import MarkersVisual
 from appGUI.VisPyVisuals import ShapeGroup, ShapeCollection, TextCollection, TextGroup, Cursor, GridLines
+from appGUI.canvas_colors import canvas_colors, is_dark_canvas
 from appGUI.ViewCube import ViewCube
 from vispy.scene.visuals import InfiniteLine, Line, Rectangle, Text, XYZAxis
 from appDatabase import _database_option
@@ -77,39 +78,16 @@ class PlotCanvas3d(QtCore.QObject, scene.SceneCanvas):
         self.container = container
 
         settings = QtCore.QSettings("Open Source", "FlatCAM_EVO")
-        if settings.contains("theme"):
-            theme = settings.value('theme', type=str)
-        else:
-            theme = 'default'
-
-        if settings.contains("dark_canvas"):
-            dark_canvas = settings.value('dark_canvas', type=bool)
-        else:
-            dark_canvas = False
-
         if settings.contains("axis_font_size"):
             a_fsize = settings.value('axis_font_size', type=int)
         else:
             a_fsize = 8
 
-        if (theme == 'default' or theme == 'light') and not dark_canvas:
-            theme_color = Color('#FFFFFF')
-            tick_color = Color('#000000')
-            window_color = QPalette().color(QPalette.ColorRole.Window)
-            back_color = str(window_color.name())
-            if window_color.lightness() < 128:
-                # a dark window (Qt could not follow the theme): black ticks and numbers would not be readable
-                tick_color = Color('gray')
-            grid_color = 'dimgray'
-        else:
-            if theme not in ['default', 'light']:
-                theme_color = Color('#202124')
-                back_color = Color('#202124')
-            else:
-                theme_color = Color('#000000')
-                back_color = Color('#000000')
-            tick_color = Color('gray')
-            grid_color = '#dededeff'
+        theme_color, major_color, minor_color = canvas_colors(settings)
+        dark = is_dark_canvas(settings)
+        window_color = QPalette().color(QPalette.ColorRole.Window)
+        back_color = theme_color if dark else window_color.name()
+        tick_color = Color('gray' if dark or window_color.lightness() < 128 else 'black')
 
         self.central_widget.bgcolor = back_color
         self.central_widget.border_color = back_color
@@ -129,11 +107,9 @@ class PlotCanvas3d(QtCore.QObject, scene.SceneCanvas):
         size = self.workspace_size[0]
 
         self.grid = GridLines(
-            parent=self.view.scene, color=grid_color, grid_bounds=(0, size, 0, size), border_width=0
+            parent=self.view.scene, color=major_color, minor_color=minor_color,
+            grid_bounds=(0, size, 0, size), border_width=0
         )
-        if grid_color != 'dimgray':
-            # dark canvas: dimmer major lines, as on the 2D canvas
-            self.grid.set_major_scale(0.5)
         # The grid's transparent screen quad must not occlude the toolpath.
         self.grid.set_gl_state('translucent', depth_test=False, cull_face=False)
         self.workspace_line = Line(

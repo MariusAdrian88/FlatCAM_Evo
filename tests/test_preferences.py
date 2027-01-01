@@ -312,7 +312,12 @@ class TestVersionIndependentPreferences:
     def test_old_preference_choices_are_migrated(self, tmp_path):
         """Old 'delete sources' becomes 'keep target' off and 'delete subtractors' on; the old PNG DPI 96 becomes 300."""
         filename = tmp_path / "current_defaults.FlatConfig"
-        filename.write_text(json.dumps({"tools_sub_delete_sources": True, "tools_film_png_dpi": 96}))
+        filename.write_text(json.dumps({"tools_sub_delete_sources": True, "tools_film_png_dpi": 96,
+                                        "global_dark_canvas": True,
+                                        "global_icon_color_light": "#4d4d4d", "global_icon_color_dark": "#abcdef",
+                                        "global_dark_canvas": True, "global_canvas_color_dark": "#000000FF",
+                                        "global_grid_major_color_dark": "#DEDEDE6C",
+                                        "global_grid_minor_color_dark": "#DEDEDE42"}))
 
         defaults = AppDefaults(beta=False, version="2.0")
         defaults.load(str(filename), FakeSignal())
@@ -320,6 +325,18 @@ class TestVersionIndependentPreferences:
         assert defaults["tools_sub_keep_target"] is False
         assert defaults["tools_sub_delete_subtractors"] is True
         assert defaults["tools_film_png_dpi"] == 300
+        assert "global_dark_canvas" not in defaults
+        assert defaults["global_icon_color_light"] == "#4d4d4d"
+        assert defaults["global_icon_color_dark"] == "#abcdef"
+        assert defaults["global_canvas_color_dark"] == "#202124FF"
+        assert defaults["global_canvas_color_light"] == "#000000FF"
+        assert defaults["global_grid_major_color_light"] == "#DEDEDE6C"
+        assert defaults["global_grid_minor_color_light"] == "#DEDEDE42"
+        defaults["global_canvas_color_dark"] = "#000000FF"
+        defaults.write(str(filename))
+        restored = AppDefaults(beta=False, version="2.0")
+        restored.load(str(filename), FakeSignal())
+        assert restored["global_canvas_color_dark"] == "#000000FF"
 
     def test_old_depth_checkboxes_migrate_to_depth_strategies(self, tmp_path):
         for mill_multidepth, cutout_mdepth in ((True, False), (False, True)):
@@ -2989,9 +3006,8 @@ def test_a_failed_switch_still_saves_the_font_sizes_and_shows_the_error_before_a
     config_dir, appdata, manager, checkbox = _portable_app(pref_app, tmp_path, monkeypatch, False)
     stored = _fake_settings(monkeypatch)
     checkbox.set_value(True)
-    dark_canvas = manager.ui.general_pref_form.general_gui_group.dark_canvas_cb
     if restart:
-        dark_canvas.set_value(not dark_canvas.get_value())
+        manager.defaults_form_fields['global_canvas_color_dark'].set_value('#123456FF')
     _failing_copy(monkeypatch)
     if not recovery_saved:
         _fail_recovery_save(manager, monkeypatch)
@@ -3121,8 +3137,7 @@ def test_failed_preferences_write_keeps_edits_for_retry_and_cancel(pref_app, tmp
     saved_defaults = deepcopy(dict(pref_app.defaults))
     saved_options = deepcopy(dict(pref_app.options))
     field.set_value(-2.5)
-    dark_canvas = manager.ui.general_pref_form.general_gui_group.dark_canvas_cb
-    dark_canvas.set_value(not dark_canvas.get_value())
+    manager.defaults_form_fields['global_grid_major_color_light'].set_value('#12345678')
     write = pref_app.defaults.write
     monkeypatch.setattr(pref_app.defaults, 'write', Mock(side_effect=OSError('disk full')))
     dialog = answer_save_question(monkeypatch, 'Yes')
@@ -3280,9 +3295,6 @@ def test_waiting_defaults_never_leak_through_independent_saves(pref_app, tmp_pat
     tool._set_want = Mock()
     monkeypatch.setattr(QtWidgets.QColorDialog, 'getColor', lambda **kwargs: QtGui.QColor('#123456'))
     ToolCompare.on_color(tool, 'added')
-    monkeypatch.setattr('appGUI.preferences.general.GeneralGUIPrefGroupUI.recolor_icons', lambda *args: 1)
-    answer_save_question(monkeypatch, 'No', 'appGUI.preferences.general.GeneralGUIPrefGroupUI')
-    pref_app.ui.general_pref_form.general_gui_group.on_icon_color_apply('light', '#234567')
     TclCommandSaveSys.execute(SimpleNamespace(app=pref_app), {}, [])
     exported = tmp_path / 'export.FlatConfig'
     monkeypatch.setattr('appHandlers.appIO.FCFileSaveDialog.get_saved_filename',
@@ -3293,15 +3305,74 @@ def test_waiting_defaults_never_leak_through_independent_saves(pref_app, tmp_pat
         assert saved['tools_drill_cutz'] == -8.7654321
         assert saved['tools_mill_cutz'] == old_mill
         assert saved['tools_compare_added_color'] == '#123456FF'
-        assert saved['global_icon_color_light'] == '#234567'
     manager.discard_edits()
     manager.save_defaults(silent=True)
     saved = AppDefaults(beta=False)
     assert saved.load(str(appdata / AppDefaults.defaults_filename), FakeSignal())
     assert saved['tools_drill_cutz'] == -8.7654321
     assert saved['tools_compare_added_color'] == '#123456FF'
-    assert saved['global_icon_color_light'] == '#234567'
     tool.deleteLater()
+
+
+def test_icon_preferences_are_saved_only_after_confirming_restart(pref_app, monkeypatch):
+    window = pref_app.ui.preferences_window
+    fields = pref_app.preferencesUiManager.defaults_form_fields
+    assert fields['global_icon_set'].get_value() == 'classic'
+    assert fields['global_icon_color_light'].get_value() == '#4d4d4d'
+    assert fields['global_icon_color_dark'].get_value().lower() == '#9aa0a6'
+    for theme in ('light', 'dark'):
+        entry = fields[f'global_icon_secondary_{theme}']
+        assert entry.button.isEnabled()
+        assert entry.get_value() == fields[f'global_icon_color_{theme}'].get_value()
+    changes = {
+        'global_icon_set': 'duotone',
+        'global_icon_color_light': '#345678',
+        'global_icon_color_dark': '#abcdef',
+        'global_icon_secondary_light': '#123456',
+        'global_icon_secondary_dark': '#fedcba',
+    }
+    _fake_settings(monkeypatch)
+    restart = pref_app.on_app_restart
+    restart.reset_mock(side_effect=True)
+    original = {key: fields[key].get_value() for key in changes}
+    from PyQt6 import QtGui, QtWidgets
+    combo = fields['global_icon_set']
+    combo.set_value('duotone')
+    combo.activated.emit(combo.currentIndex())
+    for theme, primary, secondary in [('light', '#4d5157', '#0081db'), ('dark', '#e4e7eb', '#8ab4f7')]:
+        entry = fields[f'global_icon_secondary_{theme}']
+        assert entry.button.isEnabled()
+        with monkeypatch.context() as patch:
+            patch.setattr(QtWidgets.QColorDialog, 'exec', lambda dialog: 1)
+            patch.setattr(QtWidgets.QColorDialog, 'selectedColor', lambda dialog: QtGui.QColor('#112233'))
+            before = entry.get_value()
+            entry.button.click()
+            assert entry.get_value().lower().startswith('#112233')
+            entry.set_value(before)
+        assert fields[f'global_icon_color_{theme}'].get_value() == primary
+        assert entry.get_value() == secondary
+    combo.set_value('classic')
+    combo.activated.emit(combo.currentIndex())
+    assert fields['global_icon_color_light'].get_value() == '#4d4d4d'
+    assert fields['global_icon_color_dark'].get_value().lower() == '#9aa0a6'
+    for key, value in changes.items():
+        fields[key].set_value(value)
+    answer_save_question(monkeypatch, 'No')
+    window.apply_button.click()
+    restart.assert_not_called()
+    for key, value in original.items():
+        assert fields[key].get_value() == value
+        assert pref_app.options[key] == value
+
+    for key, value in changes.items():
+        fields[key].set_value(value)
+    answer_save_question(monkeypatch, 'Yes')
+    window.save_button.click()
+    restart.assert_called_once()
+    saved = AppDefaults()
+    assert saved.load(os.path.join(pref_app.data_path, AppDefaults.defaults_filename), FakeSignal())
+    for key, value in changes.items():
+        assert saved[key].lower() == value
 
 
 @pytest.mark.parametrize('fail_save', [False, True])
@@ -3499,17 +3570,48 @@ def test_tcl_switch_rejects_project_edits_and_reloads_only_clean_form(pref_app, 
     assert field.get_value() == 0.6
 
 
+def test_canvas_colors_require_restart_confirmation(pref_app, monkeypatch):
+    fields = pref_app.preferencesUiManager.defaults_form_fields
+    stored = _fake_settings(monkeypatch)
+    colors = {
+        'canvas_color_light': '#FFFFFFFF', 'grid_major_color_light': '#69696996',
+        'grid_minor_color_light': '#69696942', 'canvas_color_dark': '#202124FF',
+        'grid_major_color_dark': '#DEDEDE6C', 'grid_minor_color_dark': '#DEDEDE42',
+    }
+    window = pref_app.ui.preferences_window
+    pref_app.on_app_restart.reset_mock(side_effect=True)
+    for key, color in colors.items():
+        entry = fields['global_' + key]
+        assert entry.get_value() == color
+        entry.set_value('#12345678')
+    answer_save_question(monkeypatch, 'No')
+    window.apply_button.click()
+    pref_app.on_app_restart.assert_not_called()
+    for index, (key, color) in enumerate(colors.items()):
+        entry = fields['global_' + key]
+        assert entry.get_value() == color
+        assert pref_app.defaults['global_' + key] == color
+        entry.set_value(f'#1234567{index}')
+    answer_save_question(monkeypatch, 'Yes')
+    window.save_button.click()
+    pref_app.on_app_restart.assert_called_once()
+    saved = AppDefaults()
+    assert saved.load(os.path.join(pref_app.data_path, AppDefaults.defaults_filename), FakeSignal())
+    for index, key in enumerate(colors):
+        assert stored[key] == saved['global_' + key] == f'#1234567{index}'
+
+
 def test_resolving_appearance_edits_applies_for_next_start_without_restart(pref_app, monkeypatch):
     manager = pref_app.preferencesUiManager
     stored = _fake_settings(monkeypatch)
-    dark = manager.defaults_form_fields['global_dark_canvas']
-    requested = not dark.get_value()
+    dark = manager.defaults_form_fields['global_grid_minor_color_dark']
+    requested = '#12345678'
     dark.set_value(requested)
     dialog = answer_save_question(monkeypatch, 'Apply')
     pref_app.on_app_restart.reset_mock()
     assert manager.resolve_pending_edits()
-    assert pref_app.defaults['global_dark_canvas'] == requested
-    assert stored['dark_canvas'] == requested
+    assert pref_app.defaults['global_grid_minor_color_dark'] == requested
+    assert stored['grid_minor_color_dark'] == requested
     pref_app.on_app_restart.assert_not_called()
     dialog.exec.assert_called_once()
 

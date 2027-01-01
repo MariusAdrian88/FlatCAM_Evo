@@ -13,6 +13,7 @@ from appCommon.units_registry import CONDITIONAL, convert_options
 from appCommon.DataPath import copy_newer, data_path_from_env, is_portable, portable_dir, set_portable
 from appCommon.Logging import configure_logging
 from appGUI.GUIElements import FCMessageBox
+from appGUI.canvas_colors import CANVAS_DEFAULTS
 from appGUI.icon_fallback import icon_or_legacy
 from appGUI import shortcuts
 
@@ -192,7 +193,8 @@ class PreferencesUIManager(QtCore.QObject):
             # General GUI Preferences
             "global_appearance": self.ui.general_pref_form.general_gui_group.appearance_radio,
             "global_styling": self.ui.general_pref_form.general_gui_group.styling_combo,
-            "global_dark_canvas": self.ui.general_pref_form.general_gui_group.dark_canvas_cb,
+            **{'global_' + key: getattr(self.ui.general_pref_form.general_gui_group, key + '_entry')
+               for key in CANVAS_DEFAULTS},
             "global_dim_text": self.ui.general_pref_form.general_gui_group.dim_text_cb,
             "global_custom_titlebar": self.ui.general_pref_form.general_gui_group.custom_titlebar_cb,
             "global_hamburger_menu": self.ui.general_pref_form.general_gui_group.hamburger_cb,
@@ -215,8 +217,11 @@ class PreferencesUIManager(QtCore.QObject):
             "global_proj_item_color_dark": self.ui.general_pref_form.general_gui_group.proj_color_dark_entry,
             "global_proj_item_dis_color_dark": self.ui.general_pref_form.general_gui_group.proj_color_dis_dark_entry,
 
+            "global_icon_set": self.ui.general_pref_form.general_gui_group.icon_set_combo,
             "global_icon_color_light": self.ui.general_pref_form.general_gui_group.icon_color_light_entry,
             "global_icon_color_dark": self.ui.general_pref_form.general_gui_group.icon_color_dark_entry,
+            "global_icon_secondary_light": self.ui.general_pref_form.general_gui_group.icon_secondary_light_entry,
+            "global_icon_secondary_dark": self.ui.general_pref_form.general_gui_group.icon_secondary_dark_entry,
 
             "global_project_autohide": self.ui.general_pref_form.general_gui_group.project_autohide_cb,
             "global_object_autohide": self.ui.general_pref_form.general_gui_group.object_autohide_cb,
@@ -1759,21 +1764,31 @@ class PreferencesUIManager(QtCore.QObject):
 
         styling = appearance_settings.value('styling', self._pref('global_styling'), type=str)
 
-        if appearance_settings.contains("dark_canvas"):
-            dark_canvas = appearance_settings.value('dark_canvas', type=bool)
-        else:
-            dark_canvas = self._pref('global_dark_canvas')
+        canvas_changes = {}
+        for name in CANVAS_DEFAULTS:
+            key = 'global_' + name
+            if key in self.defaults_form_fields and key not in self.locked:
+                old_value = appearance_settings.value(name, self._pref(key), type=str)
+                if self.defaults_form_fields[key].get_value() != old_value:
+                    canvas_changes[key] = old_value
 
         should_restart = False
         appearance_new_val = self.ui.general_pref_form.general_gui_group.appearance_radio.get_value()
         styling_new_val = self.ui.general_pref_form.general_gui_group.styling_combo.get_value()
-        dark_canvas_new_val = self.ui.general_pref_form.general_gui_group.dark_canvas_cb.get_value()
         custom_titlebar = self._pref("global_custom_titlebar")
         custom_titlebar_new_val = self.ui.general_pref_form.general_gui_group.custom_titlebar_cb.get_value()
+        icon_changes = {}
+        if self.scope == 'defaults' and not self._resolving_edits:
+            for key in ('global_icon_set', 'global_icon_color_light', 'global_icon_color_dark',
+                        'global_icon_secondary_light', 'global_icon_secondary_dark'):
+                if key in self.defaults_form_fields and key not in self.locked:
+                    old_value = self._pref(key)
+                    if self.defaults_form_fields[key].get_value() != old_value:
+                        icon_changes[key] = old_value
 
         if not self._resolving_edits and (
-                appearance_new_val != appearance or styling_new_val != styling or dark_canvas_new_val != dark_canvas or
-                custom_titlebar_new_val != custom_titlebar):
+                appearance_new_val != appearance or styling_new_val != styling or canvas_changes or
+                custom_titlebar_new_val != custom_titlebar or icon_changes):
             msgbox = FCMessageBox(parent=self.ui)
             title = _("Application will restart")
             txt = _("Are you sure you want to continue?")
@@ -1790,6 +1805,13 @@ class PreferencesUIManager(QtCore.QObject):
             msgbox.exec()
             response = msgbox.clickedButton()
 
+            if icon_changes:
+                if response == bt_yes:
+                    should_restart = True
+                else:
+                    for key, old_value in icon_changes.items():
+                        self.defaults_form_fields[key].set_value(old_value)
+
             if appearance_new_val != appearance:
                 if response == bt_yes:
                     should_restart = True
@@ -1802,11 +1824,12 @@ class PreferencesUIManager(QtCore.QObject):
                 else:
                     self.ui.general_pref_form.general_gui_group.styling_combo.set_value(styling)
 
-            if dark_canvas_new_val != dark_canvas:
+            if canvas_changes:
                 if response == bt_yes:
                     should_restart = True
                 else:
-                    self.ui.general_pref_form.general_gui_group.dark_canvas_cb.set_value(dark_canvas)
+                    for key, old_value in canvas_changes.items():
+                        self.defaults_form_fields[key].set_value(old_value)
 
             if custom_titlebar_new_val != custom_titlebar:
                 if response == bt_yes:
@@ -1857,7 +1880,8 @@ class PreferencesUIManager(QtCore.QObject):
         if should_restart or self._resolving_edits:
             appearance_settings.setValue('appearance', appearance_new_val)
             appearance_settings.setValue('styling', styling_new_val)
-            appearance_settings.setValue('dark_canvas', dark_canvas_new_val)
+            for name in CANVAS_DEFAULTS:
+                appearance_settings.setValue(name, self._pref('global_' + name))
         # #############################################################################################################
 
         sparse_annotations = self._pref('cncjob_sparse_annotations')

@@ -8,6 +8,7 @@
 from PyQt6 import QtWidgets, QtCore
 from appTool import AppTool
 from appGUI.GUIElements import VerticalScrollArea
+from appGUI.canvas_colors import is_dark_canvas
 from camlib import app_option
 from defaults import AppDefaults
 from appPlugins.ToolDistance.DistanceUI import DistanceUI
@@ -473,14 +474,11 @@ class Distance(AppTool):
     def dimension_color(self):
         """The color of the dimension lines from the Preferences: App or Editor color, for the light or dark canvas."""
 
-        # the same source as the canvas: the QSettings keys 'theme' and 'dark_canvas' (written at startup)
         try:
             settings = QtCore.QSettings("Open Source", "FlatCAM_EVO")
-            theme = settings.value('theme', type=str) if settings.contains("theme") else 'default'
-            dark_canvas = settings.value('dark_canvas', type=bool) if settings.contains("dark_canvas") else False
+            dark = is_dark_canvas(settings)
         except Exception:
-            theme, dark_canvas = 'default', False
-        dark = theme not in ('default', 'light') or bool(dark_canvas)
+            dark = False
         place = 'editor' if self.original_call_source in ('geo_editor', 'exc_editor', 'grb_editor') else 'app'
         key = 'tools_dist_%s_color_%s' % (place, 'dark' if dark else 'light')
         color = app_option(self.app, key)

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#24282d" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><g transform="matrix(1.007153076 0 0 1.007153076 -0.1330472103 -0.08583690987)">
+  <g stroke-width=".75" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M17 17v3q0 1-1 1H2.5q-1 0-1-1V7l4-4H16q1 0 1 1v3M1.5 7h4V3M5 9h2m1 0h.2M5 10.6h3M5 12.2h2.5M5 13.8h2.8M4 19v-1m1.5 1v-1M7 19v-1m1.5 1v-1m1.5 1v-1m1.5 1v-1m1.5 1v-1m1.5 1v-1"/>
+    <circle cx="14.7" cy="12" r="5.6"/><circle cx="14.7" cy="12" r="4.1"/>
+    <path d="M14.7 9.5q1.6 0 2.2 1.5m2.5 4 3 3q.7 1-1 1.5l-3.5-3"/>
+  </g>
+</g></svg>

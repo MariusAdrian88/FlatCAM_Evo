@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#24282d" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><g transform="matrix(1.01910828 0 0 1.01910828 -0.2292993631 -0.2292993631)">
+  <path d="M4 4h14q3 0 3 3v4q0 3-3 3H6q-3 0-3 3t3 3h14" stroke-linecap="butt" stroke-dasharray="1 1"/>
+  <g fill="#24282d" stroke="none">
+    <circle cx="4" cy="4" r="1.8"/><circle cx="20" cy="20" r="1.8"/>
+    <path fill-rule="evenodd" d="M12 14s-2.4-3.5-2.4-5.2a2.4 2.4 0 0 1 4.8 0C14.4 10.5 12 14 12 14zM11 8.8a1 1 0 1 0 2 0 1 1 0 1 0-2 0z"/>
+  </g>
+</g></svg>

@@ -5916,22 +5916,22 @@ class FlatCAMActivityView(QtWidgets.QWidget):
 
         self.app = app
 
-        # kind -> (themed icon base name, legacy static raster, legacy gif)
+        # Match the original static frame to its animated GIF, independent of the icon theme.
         kinds = {
-            "Ball green": ('active_2_static', 'active_2_static.png', 'active_2.gif'),
-            "Ball black": ('active_static', 'active_static.png', 'active.gif'),
-            "Arrow green": ('active_3_static', 'active_3_static.png', 'active_3.gif'),
-            "Eclipse green": ('active_4_static', 'active_4_static.png', 'active_4.gif'),
-            "Spinner green": ('active_5_static', 'active_5_static.png', 'active_5.gif'),
+            "Ball green": 'active_2',
+            "Ball black": 'active',
+            "Arrow green": 'active_3',
+            "Eclipse green": 'active_4',
+            "Spinner green": 'active_5',
         }
-        icon_name, raster, movie_name = kinds.get(icon_kind, kinds["Ball black"])
+        icon_name = kinds.get(icon_kind, kinds["Ball black"])
 
         # ###############################################################3
         # self.setMinimumWidth(200)
         # ###############################################################3
 
-        self.movie_path = icon_location + '/' + movie_name
-        self.icon_path = icon_location + '/' + raster
+        self.movie_path = icon_location + '/' + icon_name + '.gif'
+        self.icon_path = icon_location + '/' + icon_name + '_static.png'
 
         self.icon = FCLabel(parent=self)
         self.icon.setGeometry(0, 0, 16, 12)
@@ -5951,14 +5951,7 @@ class FlatCAMActivityView(QtWidgets.QWidget):
 
         layout.addWidget(self.text)
 
-        # The static frame comes from the icon theme when available; the
-        # original raster under icon_location stays the fallback (S5).
-        # Frames keep their 18x18 size.
-        if self.app is not None:
-            frame = icon_or_legacy(self.app, icon_name, 18, '/' + raster)
-        else:
-            frame = QtGui.QIcon(self.icon_path)
-        self.icon.setPixmap(frame.pixmap(18, 18))
+        self.icon.setPixmap(QtGui.QPixmap(self.icon_path))
 
         self.icon.clicked.connect(replot_callback)
 

@@ -2,6 +2,7 @@
 from PyQt6 import QtCore, QtGui
 from PyQt6.QtCore import QSettings
 from appGUI.icon_fallback import icon_or_legacy
+from appGUI.canvas_colors import is_dark_canvas
 
 from appGUI.GUIElements import FCDoubleSpinner, FCCheckBox, FCComboBox, RadioSet, OptionalInputSection, FCSpinner, \
     FCColorEntry, FCLabel, GLay, FCFrame
@@ -634,20 +635,7 @@ class GeneralAPPSetGroupUI(OptionsGroupUI):
             self.app.cursor_color_3D = _database_option(self.app, "global_cursor_color")
         else:
             theme_settings = QtCore.QSettings("Open Source", "FlatCAM_EVO")
-            if theme_settings.contains("theme"):
-                theme = theme_settings.value('theme', type=str)
-            else:
-                theme = 'default'
-
-            if theme_settings.contains("dark_canvas"):
-                dark_canvas = theme_settings.value('dark_canvas', type=bool)
-            else:
-                dark_canvas = False
-
-            if (theme == 'default' or theme == 'light') and not dark_canvas:
-                self.app.cursor_color_3D = 'black'
-            else:
-                self.app.cursor_color_3D = 'gray'
+            self.app.cursor_color_3D = 'gray' if is_dark_canvas(theme_settings) else 'black'
         self._apply_cursor_color()
 
     def on_mouse_cursor_entry(self):

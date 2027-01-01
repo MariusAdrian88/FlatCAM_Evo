@@ -40,9 +40,10 @@ class RichTextToolbar(QtWidgets.QToolBar):
     editor only on user action (``triggered`` / ``activated``), never when the state follows the cursor.
     """
 
-    def __init__(self, editor, font_sizes=None, resource_location='assets/resources', parent=None):
+    def __init__(self, editor, font_sizes=None, resource_location='assets/resources', parent=None, *, app=None):
         super().__init__(parent)
         self.editor = editor
+        self.app = app
         self.res = resource_location
         self.text_color = QtGui.QColor('black')
         self.highlight_color = QtGui.QColor('yellow')
@@ -122,7 +123,9 @@ class RichTextToolbar(QtWidgets.QToolBar):
         act.setCheckable(True)
         act.setToolTip(tip + (" (%s)" % shortcut if shortcut else ""))
         if icon:
-            act.setIcon(QtGui.QIcon("%s/%s" % (self.res, icon)))
+            get_icon = getattr(self.app, 'get_icon', None)
+            themed = get_icon(icon, 32) if callable(get_icon) else None
+            act.setIcon(themed if isinstance(themed, QtGui.QIcon) else QtGui.QIcon("%s/%s" % (self.res, icon)))
         if text:
             act.setText(text)
         if shortcut:

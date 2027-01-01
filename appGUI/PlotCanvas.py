@@ -53,18 +53,7 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
 
         self.fcapp = fcapp
 
-        settings = QtCore.QSettings("Open Source", "FlatCAM_EVO")
-        if settings.contains("theme"):
-            theme = settings.value('theme', type=str)
-        else:
-            theme = 'default'
-
-        if settings.contains("dark_canvas"):
-            dark_canvas = settings.value('dark_canvas', type=bool)
-        else:
-            dark_canvas = False
-
-        if (theme == 'default' or theme == 'light') and not dark_canvas:
+        if np.mean(self.view.bgcolor.rgb) >= 0.5:
             self.line_color = (0.3, 0.0, 0.0, 1.0)
             # self.rect_hud_color = Color('#0000FF10')
             self.rect_hud_color = Color('#80808040')
@@ -479,34 +468,15 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
     def on_toggle_grid_lines(self, signal=None, silent=None):
         state = self.grid_lines_enabled
 
-        settings = QtCore.QSettings("Open Source", "FlatCAM_EVO")
-        if settings.contains("theme"):
-            theme = settings.value('theme', type=str)
-        else:
-            theme = 'default'
-
-        if settings.contains("dark_canvas"):
-            dark_canvas = settings.value('dark_canvas', type=bool)
-        else:
-            dark_canvas = False
-
-        if (theme == 'default' or theme == 'light') and not dark_canvas:
-            color = 'dimgray'
-        else:
-            color = '#dededeff'
-
         if state:
             self.fcapp.options['global_grid_lines'] = True
             self.grid_lines_enabled = False
-            # self.grid.parent = self.view.scene
-            self.grid._grid_color_fn['color'] = Color(color).rgba
             self.grid.visible = True
             if silent is None:
                 self.fcapp.inform[str, bool].emit(_("Grid enabled."), False)
         else:
             self.fcapp.options['global_grid_lines'] = False
             self.grid_lines_enabled = True
-            # self.grid.parent = None
             self.grid.visible = False
             if silent is None:
                 self.fcapp.inform[str, bool].emit(_("Grid disabled."), False)
