@@ -54,9 +54,10 @@ class VisPyCanvas(scene.SceneCanvas):
             dark_canvas = False
 
         if (theme == 'default' or theme == 'light') and not dark_canvas:
+            # gradient colors of the opt-in canvas background (S14); theme_color is the solid 1.0 background
             self._canvas_bg_top = '#FFFFFF'
             self._canvas_bg_bottom = '#F1F3F5'
-            theme_color = Color(self._canvas_bg_bottom)
+            theme_color = Color('#FFFFFF')
             tick_color = Color('#000000')
             window_color = QPalette().color(QPalette.ColorRole.Window)
             back_color = str(window_color.name())
@@ -66,8 +67,12 @@ class VisPyCanvas(scene.SceneCanvas):
         else:
             self._canvas_bg_top = '#40444D'
             self._canvas_bg_bottom = '#32353B'
-            theme_color = Color(self._canvas_bg_bottom)
-            back_color = Color(self._canvas_bg_bottom)
+            if theme not in ['default', 'light']:
+                theme_color = Color('#202124')
+                back_color = Color('#202124')
+            else:
+                theme_color = Color('#000000')
+                back_color = Color('#000000')
             tick_color = Color('gray')
 
         self.central_widget.bgcolor = back_color
@@ -137,6 +142,8 @@ class VisPyCanvas(scene.SceneCanvas):
                                       bottom_color=self._canvas_bg_bottom)
         self.view_bg.order = -2
         self.view_bg.set_gl_state(depth_test=False)
+        # opt-in (global_canvas_gradient, S14): hidden by default, the solid 1.0 background shows through
+        self.view_bg.visible = False
         self.view.events.resize.connect(self._update_canvas_gradient)
         self._update_canvas_gradient()
         if (theme == 'default' or theme == 'light') and not dark_canvas:

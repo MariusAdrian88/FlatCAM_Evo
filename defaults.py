@@ -283,7 +283,7 @@ class AppDefaults:
         "global_workspaceT": "A4",
         "global_workspace_orientation": 'p',
         "global_axis": True,
-        "global_axis_color": '#C28A3CFF',
+        "global_axis_color": '#AA0000FF',
         "global_axis_width": 1,
         "global_hud": False,
         "global_hud_position": 'TL',
@@ -293,6 +293,26 @@ class AppDefaults:
         "global_hud_offset": 10,
         "global_grid_lines": True,
         "global_grid_snap": True,
+        # Opt-in canvas grid upgrades (issue #114): off by default, the 1.0 look and behaviour is kept.
+        # "global_grid_snap_sync": the 2D grid minor step follows the snap grid and renders two tiers
+        "global_grid_snap_sync": False,
+        # minor steps between two major grid lines (snap-sync path)
+        "global_grid_major_every": 10,
+        # multiplier of the grid line alpha (1.0 keeps the default contrast)
+        "global_grid_contrast": 1.0,
+        # 'decimal' (the 1.0 step ladder) or 'one_two_five' (the 1/2/5 step ladder)
+        "global_grid_scaling_mode": 'decimal',
+        # Origin marker at document (0,0): +X/+Y stubs and a ring, constant screen size
+        "global_origin_marker": False,
+        "global_origin_stub_x_color": '#D23B2E',
+        "global_origin_stub_y_color": '#8DC63F',
+        # stub length and ring radius, in pixels
+        "global_origin_stub_length": 90,
+        "global_origin_ring_radius": 8,
+        # Opt-in vertical screen-space gradient canvas background; empty colors keep the theme gradient
+        "global_canvas_gradient": False,
+        "global_canvas_gradient_top_color": '',
+        "global_canvas_gradient_bottom_color": '',
 
         "global_cursor_type": "small",
         "global_cursor_axis_markers": True,

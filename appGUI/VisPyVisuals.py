@@ -2029,8 +2029,8 @@ vec4 grid_color(vec2 pos) {
             step_y = mult * power * $snap_step.y;
         }
 
-        float major_x = step_x * 5.0;
-        float major_y = step_y * 5.0;
+        float major_x = step_x * $major_every;
+        float major_y = step_y * $major_every;
         bool on_major_x = mod(abs(local_pos.x), major_x) < px.x;
         bool on_minor_x = mod(abs(local_pos.x), step_x) < px.x;
         bool on_major_y = mod(abs(local_pos.y), major_y) < px.y;
@@ -2045,12 +2045,34 @@ vec4 grid_color(vec2 pos) {
         else if (on_minor_x) { alpha_x = 0.06; }
         if (on_major_y) { alpha_y = 0.12; }
         else if (on_minor_y) { alpha_y = 0.06; }
-        alpha = max(alpha_x, alpha_y);
+        alpha = clamp(max(alpha_x, alpha_y) * $contrast, 0.0, 1.0);
         if (alpha == 0.0) { discard; }
     } else {
         float log10v = log(10.0);
         float sx = pow(10.0, floor(log(px.x) / log10v) + 1.) * $scale.x;
         float sy = pow(10.0, floor(log(px.y) / log10v) + 1.) * $scale.y;
+        if ($lod_mode > 0.5) {
+            // 1/2/5 step ladder: the step just above the pixel size, from {1, 2, 5} x 10^n
+            float target_x = max(px.x, 1e-30);
+            float power_x = pow(10.0, floor(log(target_x) / log10v));
+            float scaled_x = target_x / power_x;
+            float mult_x = 1.0;
+            if (scaled_x <= 1.0) { mult_x = 1.0; }
+            else if (scaled_x <= 2.0) { mult_x = 2.0; }
+            else if (scaled_x <= 5.0) { mult_x = 5.0; }
+            else { mult_x = 10.0; }
+            sx = mult_x * power_x * $scale.x;
+
+            float target_y = max(px.y, 1e-30);
+            float power_y = pow(10.0, floor(log(target_y) / log10v));
+            float scaled_y = target_y / power_y;
+            float mult_y = 1.0;
+            if (scaled_y <= 1.0) { mult_y = 1.0; }
+            else if (scaled_y <= 2.0) { mult_y = 2.0; }
+            else if (scaled_y <= 5.0) { mult_y = 5.0; }
+            else { mult_y = 10.0; }
+            sy = mult_y * power_y * $scale.y;
+        }
 
         float max_alpha = 0.6;
         float x_alpha = 0.0;
@@ -2077,6 +2099,7 @@ vec4 grid_color(vec2 pos) {
         alpha = (((log(max(x_alpha, y_alpha))/log10v) + 2.) / 3.);
         if (alpha == 0.) { discard; }
         if (alpha > 0.26) { alpha = 0.26 + (alpha - 0.26) * $major_scale; }
+        alpha = clamp(alpha * $contrast, 0.0, 1.0);
     }
 
     if (any(lessThan(local_pos.xy + u_border_width / 2, u_gridlines_bounds.xz)) ||
@@ -2127,6 +2150,9 @@ class GridLinesVisual(VisPyGridLinesVisual):
         self._grid_color_fn['hide_axes'] = 0.0
         self._grid_color_fn['major_scale'] = 1.0
         self._grid_color_fn['snap_step'] = (0.0, 0.0)
+        self._grid_color_fn['major_every'] = 10.0
+        self._grid_color_fn['contrast'] = 1.0
+        self._grid_color_fn['lod_mode'] = 0.0
         self.shared_program.frag['get_data'] = self._grid_color_fn
 
     def set_snap_step(self, x, y):
@@ -2136,6 +2162,27 @@ class GridLinesVisual(VisPyGridLinesVisual):
         if not (x > 0.0 and y > 0.0 and x < float('inf') and y < float('inf')):
             x, y = 0.0, 0.0
         self._grid_color_fn['snap_step'] = (x, y)
+        self.update()
+
+    def set_major_every(self, every):
+        """Number of minor steps between two major grid lines (snap-sync path)."""
+        every = int(every)
+        if every < 1:
+            every = 1
+        self._grid_color_fn['major_every'] = float(every)
+        self.update()
+
+    def set_contrast(self, factor):
+        """Multiplier of the grid line alpha; 1.0 keeps the default contrast."""
+        factor = float(factor)
+        if not (factor >= 0.0 and factor < float('inf')):
+            factor = 1.0
+        self._grid_color_fn['contrast'] = factor
+        self.update()
+
+    def set_scaling_mode(self, one_two_five):
+        """True selects the 1/2/5 step ladder of the decimal grid path; False keeps the 1.0 ladder."""
+        self._grid_color_fn['lod_mode'] = 1.0 if one_two_five else 0.0
         self.update()
 
     def set_major_scale(self, factor):
