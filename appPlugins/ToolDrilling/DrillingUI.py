@@ -5,7 +5,8 @@
 # License:  MIT Licence                                    #
 # ##########################################################
 
-from PyQt6 import QtWidgets, QtCore, QtGui
+from appCommon.IconTheme import app_icon
+from PyQt6 import QtWidgets, QtCore
 from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCCheckBox, \
     FCComboBox2, RadioSet, FCDoubleSpinner, FCSpinner, NumericalEvalTupleEntry, NumericalEvalEntry, FCTable, \
     OptionalInputSection, OptionalHideInputSection
@@ -13,7 +14,6 @@ from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCC
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -155,7 +155,7 @@ class DrillingUI:
 
         # Manual Load of Tools from DB
         self.search_load_db_btn = FCButton(_("Search DB"))
-        self.search_load_db_btn.setIcon(icon_or_legacy(self.app, 'search_db', 32, '/search_db32.png'))
+        self.search_load_db_btn.setIcon(app_icon(self.app, 'search_db', 32))
         self.search_load_db_btn.setToolTip(
             _("Will search and try to replace the tools from Tools Table\n"
               "with tools from DB that have a close diameter value.")
@@ -548,7 +548,7 @@ class DrillingUI:
         )
 
         self.apply_param_to_all = FCButton(_("Apply parameters to all tools"))
-        self.apply_param_to_all.setIcon(icon_or_legacy(self.app, 'param_all', 32, '/param_all32.png'))
+        self.apply_param_to_all.setIcon(app_icon(self.app, 'param_all', 32))
         self.apply_param_to_all.setToolTip(
             _("The parameters in the current form will be applied\n"
               "on all the tools from the Tool Table.")
@@ -979,7 +979,7 @@ class DrillingUI:
         GLay.set_common_column_size([obj_grid, tool_grid, param_grid, all_par_grid], 0)
 
         self.generate_cnc_button = FCButton(_('Generate CNCJob object'), bold=True)
-        self.generate_cnc_button.setIcon(icon_or_legacy(self.app, 'cnc', 16, '/cnc16.png'))
+        self.generate_cnc_button.setIcon(app_icon(self.app, 'cnc', 16))
         self.generate_cnc_button.setToolTip(
             _("Generate the CNC Job.\n"
               "If milling then an additional Geometry object will be created.\n"
@@ -993,7 +993,7 @@ class DrillingUI:
 
         # ## Reset Tool
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
+        self.reset_button.setIcon(app_icon(self.app, 'reset', 32))
         self.reset_button.setToolTip(
             _("Will reset the tool parameters.")
         )

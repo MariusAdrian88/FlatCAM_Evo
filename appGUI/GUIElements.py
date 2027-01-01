@@ -15,7 +15,6 @@ from PyQt6 import QtGui, QtCore, QtWidgets
 from PyQt6.QtCore import Qt, pyqtSlot, pyqtSignal, QDate, QDateTime
 from PyQt6.QtWidgets import QTextEdit, QCompleter
 from PyQt6.QtGui import QKeySequence, QTextCursor, QAction
-from appGUI.icon_fallback import icon_or_legacy
 
 from copy import copy
 import re
@@ -24,6 +23,7 @@ import html
 import sys
 import inspect
 
+from appCommon.IconTheme import app_icon
 from appCommon.SafeEval import safe_eval
 from appCommon.RegisterFileKeywords import Extensions, starts_like_excellon
 
@@ -5644,7 +5644,7 @@ class FCJog(QtWidgets.QFrame):
 
         # JOG Y Up
         self.jog_up_button = QtWidgets.QToolButton()
-        self.jog_up_button.setIcon(icon_or_legacy(self.app, 'up-arrow', 32, '/up-arrow32.png'))
+        self.jog_up_button.setIcon(app_icon(self.app, 'up-arrow', 32))
         self.jog_up_button.setToolTip(
             _("Jog the Y axis.")
         )
@@ -5652,7 +5652,7 @@ class FCJog(QtWidgets.QFrame):
 
         # Origin
         self.jog_origin_button = QtWidgets.QToolButton()
-        self.jog_origin_button.setIcon(icon_or_legacy(self.app, 'origin2_', 32, '/origin2_32.png'))
+        self.jog_origin_button.setIcon(app_icon(self.app, 'origin2_', 32))
         self.jog_origin_button.setToolTip(
             '%s' % _("Move to Origin")
         )
@@ -5661,7 +5661,7 @@ class FCJog(QtWidgets.QFrame):
 
         # JOG Y Down
         self.jog_down_button = QtWidgets.QToolButton()
-        self.jog_down_button.setIcon(icon_or_legacy(self.app, 'down-arrow', 32, '/down-arrow32.png'))
+        self.jog_down_button.setIcon(app_icon(self.app, 'down-arrow', 32))
         self.jog_down_button.setToolTip(
             _("Jog the Y axis.")
         )
@@ -5669,7 +5669,7 @@ class FCJog(QtWidgets.QFrame):
 
         # JOG X Left
         self.jog_left_button = QtWidgets.QToolButton()
-        self.jog_left_button.setIcon(icon_or_legacy(self.app, 'left_arrow', 32, '/left_arrow32.png'))
+        self.jog_left_button.setIcon(app_icon(self.app, 'left_arrow', 32))
         self.jog_left_button.setToolTip(
             _("Jog the X axis.")
         )
@@ -5677,7 +5677,7 @@ class FCJog(QtWidgets.QFrame):
 
         # JOG X Right
         self.jog_right_button = QtWidgets.QToolButton()
-        self.jog_right_button.setIcon(icon_or_legacy(self.app, 'right_arrow', 32, '/right_arrow32.png'))
+        self.jog_right_button.setIcon(app_icon(self.app, 'right_arrow', 32))
         self.jog_right_button.setToolTip(
             _("Jog the X axis.")
         )
@@ -5685,7 +5685,7 @@ class FCJog(QtWidgets.QFrame):
 
         # JOG Z Up
         self.jog_z_up_button = QtWidgets.QToolButton()
-        self.jog_z_up_button.setIcon(icon_or_legacy(self.app, 'up-arrow', 32, '/up-arrow32.png'))
+        self.jog_z_up_button.setIcon(app_icon(self.app, 'up-arrow', 32))
         self.jog_z_up_button.setText('Z')
         self.jog_z_up_button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.jog_z_up_button.setToolTip(
@@ -5695,7 +5695,7 @@ class FCJog(QtWidgets.QFrame):
 
         # JOG Z Down
         self.jog_z_down_button = QtWidgets.QToolButton()
-        self.jog_z_down_button.setIcon(icon_or_legacy(self.app, 'down-arrow', 32, '/down-arrow32.png'))
+        self.jog_z_down_button.setIcon(app_icon(self.app, 'down-arrow', 32))
         self.jog_z_down_button.setText('Z')
         self.jog_z_down_button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.jog_z_down_button.setToolTip(
@@ -5986,7 +5986,12 @@ class AppInfoBar(QtWidgets.QWidget):
 
         self.icon = FCLabel(parent=self)
         self.icon.setGeometry(0, 0, 12, 12)
-        self.pmap = icon_or_legacy(self.app, 'graylight12', 12, '/graylight12.png').pixmap(12, 12)
+        def light_pixmap(name):
+            get_icon = getattr(self.app, 'get_icon', None)
+            icon = get_icon(name, 12) if callable(get_icon) else None
+            return icon.pixmap(12, 12) if isinstance(icon, QtGui.QIcon) else QtGui.QPixmap()
+
+        self.pmap = light_pixmap('graylight12')
         self.icon.setPixmap(self.pmap)
 
         self.lock_pmaps = False
@@ -5997,11 +6002,11 @@ class AppInfoBar(QtWidgets.QWidget):
 
         layout.addWidget(self.icon)
 
-        self.red_pmap = icon_or_legacy(self.app, 'redlight12', 12, '/redlight12.png').pixmap(12, 12)
-        self.green_pmap = icon_or_legacy(self.app, 'greenlight12', 12, '/greenlight12.png').pixmap(12, 12)
-        self.yellow_pamap = icon_or_legacy(self.app, 'yellowlight12', 12, '/yellowlight12.png').pixmap(12, 12)
-        self.blue_pamap = icon_or_legacy(self.app, 'bluelight12', 12, '/bluelight12.png').pixmap(12, 12)
-        self.gray_pmap = icon_or_legacy(self.app, 'graylight12', 12, '/graylight12.png').pixmap(12, 12)
+        self.red_pmap = light_pixmap('redlight12')
+        self.green_pmap = light_pixmap('greenlight12')
+        self.yellow_pamap = light_pixmap('yellowlight12')
+        self.blue_pamap = light_pixmap('bluelight12')
+        self.gray_pmap = self.pmap
 
         self.text = FCLabel(parent=self)
         self.text.setText(_("Application started ..."))
@@ -6115,7 +6120,7 @@ class AppSystemTray(QtWidgets.QSystemTrayIcon):
         menu = QtWidgets.QMenu(parent)
 
         # Run Script
-        menu_runscript = QtGui.QAction(icon_or_legacy(self.app, 'script14', 14, '/script14.png'),
+        menu_runscript = QtGui.QAction(self.app.get_icon('script14', 14),
                                        '%s' % _('Run Script ...'), self)
         menu_runscript.setToolTip(
             _("Will run the opened Tcl Script thus\n"
@@ -6125,7 +6130,7 @@ class AppSystemTray(QtWidgets.QSystemTrayIcon):
         menu.addAction(menu_runscript)
 
         # Toggle GUI
-        menu_toggle_gui = QtGui.QAction(icon_or_legacy(self.app, 'grid_lines', 32, '/grid_lines32.png'),
+        menu_toggle_gui = QtGui.QAction(self.app.get_icon('grid_lines', 32),
                                         '%s' % _('Toggle GUI ...'), self)
         menu_toggle_gui.setToolTip(
             _("Will show/hide the GUI.")
@@ -6134,30 +6139,26 @@ class AppSystemTray(QtWidgets.QSystemTrayIcon):
 
         menu.addSeparator()
 
-        self.menu_open = menu.addMenu(icon_or_legacy(self.app, 'folder32_bis', 32, '/folder32_bis.png'), _('Open'))
+        self.menu_open = menu.addMenu(self.app.get_icon('folder32_bis', 32), _('Open'))
 
         # Open Project ...
-        menu_openproject = QtGui.QAction(icon_or_legacy(self.app, 'folder', 16, '/folder16.png'),
+        menu_openproject = QtGui.QAction(self.app.get_icon('folder', 16),
                                          '%s ...' % _('Open Project'), self)
         self.menu_open.addAction(menu_openproject)
         self.menu_open.addSeparator()
 
         # Open Gerber ...
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('open_gerber', 32) if callable(get_icon) else None
-        menu_opengerber = QtGui.QAction(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/open_gerber32.png'),
+        menu_opengerber = QtGui.QAction(self.app.get_icon('open_gerber', 32),
                                         '%s ...\t%s' % (_('Open Gerber'), _('Ctrl+G')), self)
         self.menu_open.addAction(menu_opengerber)
 
         # Open Excellon ...
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('open_excellon', 32) if callable(get_icon) else None
-        menu_openexcellon = QtGui.QAction(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/open_excellon32.png'),
+        menu_openexcellon = QtGui.QAction(self.app.get_icon('open_excellon', 32),
                                           '%s ...\t%s' % (_('Open Excellon'), _('Ctrl+E')), self)
         self.menu_open.addAction(menu_openexcellon)
 
         # Open G-Code ...
-        menu_opengcode = QtGui.QAction(icon_or_legacy(self.app, 'code', 26, '/code.png'),
+        menu_opengcode = QtGui.QAction(self.app.get_icon('code', 26),
                                        '%s ...' % _('Open G-Code'), self)
         self.menu_open.addAction(menu_opengcode)
 
@@ -6169,7 +6170,7 @@ class AppSystemTray(QtWidgets.QSystemTrayIcon):
         menu_opengcode.triggered.connect(lambda: self.app.f_handlers.on_file_open_gcode())
 
         exitAction = menu.addAction(_("Exit"))
-        exitAction.setIcon(icon_or_legacy(self.app, 'power', 16, '/power16.png'))
+        exitAction.setIcon(self.app.get_icon('power', 16))
         self.setContextMenu(menu)
 
         menu_toggle_gui.triggered.connect(self.app.ui.on_toggle_gui)

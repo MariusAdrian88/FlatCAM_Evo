@@ -9,7 +9,7 @@ from appObjects.ProjectContext import ProjectContext, unique_name, same_path, na
     is_valid_name, PROJECT_EXT
 from defaults import project_options, normalize_units
 from appCommon.units_registry import convert_options as convert_length_options
-from appGUI.icon_fallback import icon_or_legacy
+from appCommon.IconTheme import app_icon
 
 # App Translation
 import gettext
@@ -622,7 +622,7 @@ class ProjectManager(QtCore.QObject):
         msgbox.setText('<b>%s</b>' % title)
         msgbox.setInformativeText('%s: %s\n%s' % (_("The project has changes"), ctx.name,
                                                   _("Do you want to Save the project?")))
-        msgbox.setIconPixmap(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png').pixmap(64, 64))
+        msgbox.setIconPixmap(app_icon(self.app, 'save_as', 64).pixmap(64, 64))
         bt_yes = msgbox.addButton(_('Yes'), QtWidgets.QMessageBox.ButtonRole.YesRole)
         bt_no = msgbox.addButton(_('No'), QtWidgets.QMessageBox.ButtonRole.NoRole)
         msgbox.addButton(_('Cancel'), QtWidgets.QMessageBox.ButtonRole.RejectRole)

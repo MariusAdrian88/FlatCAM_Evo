@@ -1,5 +1,4 @@
 from PyQt6 import QtCore, QtGui, QtWidgets
-from appGUI.icon_fallback import icon_or_legacy
 
 # App Translation
 import gettext
@@ -69,14 +68,15 @@ class ProjectSelector(QtWidgets.QWidget):
 
     def build_menu(self):
         menu = QtWidgets.QMenu(self)
-        new_action = menu.addAction(icon_or_legacy(self.manager.app, 'file', 16, '/file16.png'), _("New Project"))
-        open_action = menu.addAction(icon_or_legacy(self.manager.app, 'folder', 16, '/folder16.png'), _("Open Project..."))
-        import_action = menu.addAction(icon_or_legacy(self.manager.app, 'import', 26, '/import.png'), _("Import..."))
-        save_action = menu.addAction(icon_or_legacy(self.manager.app, 'save_as', 64, '/save_as.png'), _("Save Project"))
-        rename_action = menu.addAction(icon_or_legacy(self.manager.app, 'edit_file', 16, '/edit_file16.png'), _("Rename Project..."))
+        get_icon = self.manager.app.get_icon
+        new_action = menu.addAction(get_icon('file', 16), _("New Project"))
+        open_action = menu.addAction(get_icon('folder', 16), _("Open Project..."))
+        import_action = menu.addAction(get_icon('import', 26), _("Import..."))
+        save_action = menu.addAction(get_icon('save_as', 64), _("Save Project"))
+        rename_action = menu.addAction(get_icon('edit_file', 16), _("Rename Project..."))
         menu.addSeparator()
-        close_action = menu.addAction(icon_or_legacy(self.manager.app, 'delete_file', 16, '/delete_file16.png'), _("Close Project"))
-        close_all_action = menu.addAction(icon_or_legacy(self.manager.app, 'delete_file', 16, '/delete_file16.png'), _("Close All Projects"))
+        close_action = menu.addAction(get_icon('delete_file', 16), _("Close Project"))
+        close_all_action = menu.addAction(get_icon('delete_file', 16), _("Close All Projects"))
 
         new_action.triggered.connect(lambda: self.manager.new())
         open_action.triggered.connect(lambda: self.manager.app.f_handlers.on_file_open_project())

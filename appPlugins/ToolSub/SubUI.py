@@ -5,13 +5,13 @@
 # MIT Licence                                              #
 # ##########################################################
 
-from PyQt6 import QtWidgets, QtGui
+from appCommon.IconTheme import app_icon
+from PyQt6 import QtWidgets
 from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCCheckBox, FCDoubleSpinner, FCEntry
 
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -186,7 +186,7 @@ class SubUI:
         self.tools_box.addWidget(self.preview_button)
 
         self.apply_button = FCButton(_("Subtract"), bold=True)
-        self.apply_button.setIcon(icon_or_legacy(self.app, 'subtract_btn', 32, '/subtract_btn32.png'))
+        self.apply_button.setIcon(app_icon(self.app, 'subtract_btn', 32))
         self.apply_button.setToolTip(_("Run the operation and create the result as a new object."))
         self.tools_box.addWidget(self.apply_button)
 
@@ -194,7 +194,7 @@ class SubUI:
 
         # ## Reset Tool
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
+        self.reset_button.setIcon(app_icon(self.app, 'reset', 32))
         self.reset_button.setToolTip(
             _("Will reset the tool parameters.")
         )

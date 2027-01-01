@@ -1,4 +1,5 @@
 
+from appCommon.IconTheme import app_icon
 import hashlib
 import html
 import json
@@ -18,7 +19,6 @@ from appPlugins.ToolAutomation.ToolUI import AutomationUI, ClientSetupDialog
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -1004,7 +1004,7 @@ class ToolAutomation(AppTool):
         try:
             if self._editor_button is None:
                 self._editor_button = FCButton(_("Automation"), bold=True)
-                self._editor_button.setIcon(icon_or_legacy(self.app, 'automation', 64, '/automation64.png'))
+                self._editor_button.setIcon(app_icon(self.app, 'automation', 64))
                 self._editor_button.setToolTip(_("Show or hide the Automation panel"))
                 self._editor_button.clicked.connect(self._toggle_editor_panel)
             box.insertWidget(0, self._editor_button)

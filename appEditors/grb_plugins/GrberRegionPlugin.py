@@ -1,5 +1,6 @@
 
 from PyQt6 import QtWidgets, QtGui
+from appCommon.IconTheme import app_icon
 from appTool import AppToolEditor
 from appGUI.GUIElements import VerticalScrollArea, FCLabel, FCDoubleSpinner, FCFrame, GLay, NumericalEvalEntry
 
@@ -191,10 +192,7 @@ class GrbRegionEditorUI:
         pro_grid.addWidget(self.project_line_entry, 0, 1)
 
         self.clear_btn = QtWidgets.QToolButton()
-        get_icon = getattr(self.reg_class.app, 'get_icon', None)
-        _ic = get_icon('trash', 32) if callable(get_icon) else None
-        self.clear_btn.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.reg_class.app.resource_location + '/trash32.png'))
+        self.clear_btn.setIcon(app_icon(self.reg_class.app, 'trash', 32))
         pro_grid.addWidget(self.clear_btn, 0, 2)
 
         GLay.set_common_column_size([dia_grid, pos_grid, pro_grid], 0)

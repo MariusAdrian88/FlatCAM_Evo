@@ -9,11 +9,11 @@ from camlib import app_option
 from PyQt6 import QtWidgets, QtCore, QtGui
 from PyQt6.QtCore import Qt
 
+from appCommon.IconTheme import app_icon
 from appEditors.appTextEditor import AppTextEditor
 from appEditors.text_editor.code_edit import extra_selection
 from appObjects.CNCJobObject import CNCJobObject
 from appGUI.GUIElements import FCTextArea, FCEntry, FCButton, FCTable, GLay, FCLabel, checkbox_column_width
-from appGUI.icon_fallback import icon_or_legacy
 
 # from io import StringIO
 
@@ -76,12 +76,9 @@ class AppGCodeEditor(QtCore.QObject):
         self.edit_area = self.ui.gcode_editor_tab.code_editor
 
         # add the Exit Editor action to the context menu
-        QtGui.QIcon(self.app.resource_location + '/power16.png'), _("Exit Editor")
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('power', 16) if callable(get_icon) else None
         self.edit_area.add_action_to_context_menu(text=_("Exit Editor"),
                                                   shortcut=_("Ctrl+S"),
-                                                  icon=_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/power16.png'),
+                                                  icon=app_icon(self.app, 'power', 16),
                                                   callback=self.app.on_editing_finished,
                                                   separator='before')
 
@@ -684,7 +681,7 @@ class AppGCodeEditor(QtCore.QObject):
         # self.ui.buttonPreview.setEnabled(enable)
 
         self.ui.buttonSave.setStyleSheet("QPushButton {color: red;}")
-        self.ui.buttonSave.setIcon(icon_or_legacy(self.app, 'save_as_red', 32, '/save_as_red.png'))
+        self.ui.buttonSave.setIcon(app_icon(self.app, 'save_as_red', 32))
 
     def insert_code_snippet_1(self):
         """
@@ -741,7 +738,7 @@ class AppGCodeEditor(QtCore.QObject):
         self.deactivate()
 
         self.ui.gcode_editor_tab.buttonSave.setStyleSheet("")
-        self.ui.gcode_editor_tab.buttonSave.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
+        self.ui.gcode_editor_tab.buttonSave.setIcon(app_icon(self.app, 'save_as', 64))
 
     def on_open_gcode(self):
         """
@@ -905,7 +902,6 @@ class AppGCodeEditorUI:
 
         # Insert Button
         self.update_gcode_button = FCButton(_('Insert Code'))
-        # self.update_gcode_button.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))
         self.update_gcode_button.setToolTip(
             _("Insert the code above at the cursor location.")
         )
@@ -927,7 +923,6 @@ class AppGCodeEditorUI:
 
         # Insert Button
         self.update_gcode_sec_button = FCButton(_('Insert Code'))
-        # self.update_gcode_button.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))
         self.update_gcode_sec_button.setToolTip(
             _("Insert the code above at the cursor location.")
         )
@@ -937,10 +932,7 @@ class AppGCodeEditorUI:
 
         # Editor
         self.exit_editor_button = FCButton(_('Exit Editor'), bold=True)
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('power', 16) if callable(get_icon) else None
-        self.exit_editor_button.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/power16.png'))
+        self.exit_editor_button.setIcon(app_icon(self.app, 'power', 16))
         self.exit_editor_button.setToolTip(
             _("Exit from Editor.")
         )

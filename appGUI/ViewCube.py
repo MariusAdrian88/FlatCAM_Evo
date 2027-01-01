@@ -2,12 +2,12 @@
 
 import builtins
 import gettext
-from pathlib import Path
 
 import numpy as np
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 import appTranslation as fcTranslate
+from appCommon.IconTheme import IconThemeResolver
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -38,6 +38,8 @@ class ViewCube(QtWidgets.QWidget):
         }
         dark_mode = np.mean(camera._viewbox.bgcolor.rgb) < 0.5
         self._icon_suffix = '_dark' if dark_mode else ''
+        app = getattr(self.window(), 'app', None)
+        self._icons = IconThemeResolver(options=getattr(app, 'options', None))
         colors = ('#925f5f', '#5f805f', '#5f5f92') if dark_mode else ('#e58a8a', '#8ac58a', '#8a8ae5')
         self.face_colors = {
             'left': QtGui.QColor(colors[0]), 'right': QtGui.QColor(colors[0]),
@@ -74,8 +76,9 @@ class ViewCube(QtWidgets.QWidget):
         self.show()
 
     def _view_icon(self, name):
-        path = Path(__file__).resolve().parent.parent / 'assets' / 'view_cube'
-        return QtGui.QIcon(str(path / ('%s%s.png' % (name, self._icon_suffix))))
+        # Face colors follow the canvas background independently of the UI theme.
+        path = self._icons.resolve_svg_path(f'view_cube_{name}{self._icon_suffix}')
+        return QtGui.QIcon(str(path)) if path else QtGui.QIcon()
 
     def _place(self):
         self.move(max(0, self.parentWidget().width() - self.width() - 12), 12)

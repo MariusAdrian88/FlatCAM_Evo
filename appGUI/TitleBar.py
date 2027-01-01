@@ -300,7 +300,7 @@ def icon_color(app):
     get_icon = getattr(app, 'get_icon', None)
     icon = get_icon('undo', 64) if callable(get_icon) else None
     if not isinstance(icon, QtGui.QIcon):
-        icon = QtGui.QIcon(str(getattr(app, 'resource_location', '')) + '/undo64.png')
+        icon = QtGui.QIcon()
     pixmap = icon.pixmap(64, 64)
     if pixmap.isNull():
         image = QtGui.QImage(1, 1, QtGui.QImage.Format.Format_ARGB32)
@@ -580,7 +580,10 @@ class TitleBar(QtWidgets.QWidget):
         app = self.window().app
         ink = icon_color(app)
         for key, size in (('axis', 64), ('hud', 64), ('preferences', 18)):
-            pixmap = QtGui.QPixmap('%s/titlebar_%s%d.png' % (app.resource_location, key, size))
+            icon = app.get_icon('titlebar_' + key, size)
+            if not isinstance(icon, QtGui.QIcon):
+                continue
+            pixmap = icon.pixmap(size, size)
             if not pixmap.isNull():
                 painter = QtGui.QPainter(pixmap)
                 painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_SourceIn)

@@ -5,6 +5,7 @@
 # MIT Licence                                              #
 # ##########################################################
 
+from appCommon.IconTheme import app_icon
 from appHandlers.appHistory import history_of
 from appEditors.grb_plugins.GrbCommon import (gerber_steps, gerber_quad, stored_quad_candidates, DrawToolUtilityShape,
                                                    DrawToolShape, DrawTool, ShapeToolEditorGrb, numeric_aperture_codes)
@@ -17,7 +18,6 @@ from camlib import distance, arc, three_point_circle, flatten_shapely_geometry, 
 from camlib import app_option, project_units
 from camlib import deepcopy_keep_geometry, affine_geometry_many, AFFINE_IDENTITY, affine_translate_matrix
 from appGUI.GUIElements import *
-from appGUI.icon_fallback import icon_or_legacy
 from appCommon.ToolDatabase import read_apertures
 from appGUI.ApertureLibrary import open_aperture_library
 
@@ -313,7 +313,7 @@ class PadEditorGrb(ShapeToolEditorGrb):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_circle', 49, '/aero_circle.png').pixmap(49, 56))
+        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero_circle', 49).pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         try:
@@ -565,7 +565,7 @@ class PadArrayEditorGrb(ShapeToolEditorGrb):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_array', 49, '/aero_array.png').pixmap(49, 56))
+        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero_array', 49).pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.storage_obj = self.draw_app.storage_dict[self.draw_app.last_aperture_selected]['geometry']
@@ -1093,7 +1093,7 @@ class RegionEditorGrb(ShapeToolEditorGrb):
         except Exception as e:
             log.exception("AppGerberEditor.RegionEditorGrb --> %s" % str(e))
 
-        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero', 49, '/aero.png').pixmap(49, 56))
+        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero', 49).pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.draw_app.app.plotcanvas.view.camera.zoom_callback = self.draw_cursor_data
@@ -1457,8 +1457,8 @@ class TrackEditorGrb(ShapeToolEditorGrb):
         except Exception as e:
             log.exception("AppGerberEditor.TrackEditorGrb.__init__() --> %s" % str(e))
 
-        self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location +
-                                                  '/aero_path%s.png' % self.draw_app.bend_mode))
+        self.cursor = QtGui.QCursor(app_icon(
+                self.draw_app.app, f"aero_path{self.draw_app.bend_mode}", 70).pixmap(70, 70))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         # #############################################################################################################
@@ -1645,8 +1645,8 @@ class TrackEditorGrb(ShapeToolEditorGrb):
             log.error("AppGerberEditor.TrackEditorGrb.cycle_bend_mode() --> %s" % str(e))
 
         self.draw_app.bend_mode = next_bend_mode(self.draw_app.bend_mode, forward)
-        self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location +
-                                                  '/aero_path%s.png' % self.draw_app.bend_mode))
+        self.cursor = QtGui.QCursor(app_icon(
+                self.draw_app.app, f"aero_path{self.draw_app.bend_mode}", 70).pixmap(70, 70))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         # Remove any previous utility shape
@@ -1782,7 +1782,7 @@ class DiscEditorGrb(ShapeToolEditorGrb):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_disc', 49, '/aero_disc.png').pixmap(49, 56))
+        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero_disc', 49).pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         try:
@@ -1886,7 +1886,7 @@ class DiscSemiEditorGrb(ShapeToolEditorGrb):
         except Exception as e:
             log.exception("AppGerberEditor.DiscSemiEditorGrb --> %s" % str(e))
 
-        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_semidisc', 49, '/aero_semidisc.png').pixmap(49, 56))
+        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero_semidisc', 49).pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.draw_app.app.inform.emit(_("Click on Center point ..."))
@@ -2203,7 +2203,7 @@ class ArcEditorGrb(DiscSemiEditorGrb):
             draw_app.app.inform.emit('[WARNING_NOTCL] %s' % str(error))
             return
         QtGui.QGuiApplication.restoreOverrideCursor()
-        self.cursor = QtGui.QCursor(icon_or_legacy(draw_app.app, 'aero_arc', 49, '/aero_arc.png').pixmap(49, 56))
+        self.cursor = QtGui.QCursor(app_icon(draw_app.app, 'aero_arc', 49).pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
         self._jump_slot = lambda *args: draw_app.update_utility_geometry(data=args[0]) if args else None
         draw_app.app.jump_signal.connect(self._jump_slot)
@@ -3978,11 +3978,9 @@ class AppGerberEditor(QtCore.QObject):
         # ############################### TOOLS TABLE context menu ####################################################
         # #############################################################################################################
         self.ui.apertures_table.setupContextMenu()
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('trash', 16) if callable(get_icon) else None
         self.ui.apertures_table.addContextMenu(
             _("Delete"), lambda: self.on_aperture_delete(),
-            icon=_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + "/trash16.png"))
+            icon=app_icon(self.app, 'trash', 16))
         self.app.log.debug("Initialization of the Gerber Editor is finished ...")
 
     def make_callback(self, the_tool):
@@ -8426,10 +8424,7 @@ class AppGerberEditorUI:
 
         self.addaperture_btn = QtWidgets.QToolButton()
         self.addaperture_btn.setSizePolicy(QtWidgets.QSizePolicy.Policy.Minimum, QtWidgets.QSizePolicy.Policy.Expanding)
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('plus', 16) if callable(get_icon) else None
-        self.addaperture_btn.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+        self.addaperture_btn.setIcon(app_icon(self.app, 'plus', 16))
         self.addaperture_btn.setToolTip(
             _("Add a new aperture to the aperture list.")
         )
@@ -8438,10 +8433,7 @@ class AppGerberEditorUI:
         # self.delaperture_btn.setSizePolicy(
         #     QtWidgets.QSizePolicy.Policy.Minimum, QtWidgets.QSizePolicy.Policy.Expanding)
 
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('trash', 32) if callable(get_icon) else None
-        self.delaperture_btn.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/trash32.png'))
+        self.delaperture_btn.setIcon(app_icon(self.app, 'trash', 32))
         self.delaperture_btn.setToolTip(
             _("Delete a aperture in the aperture list")
         )
@@ -8819,10 +8811,7 @@ class AppGerberEditorUI:
 
         # Buttons
         self.scale_button = FCButton(_("Scale"))
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('scale', 32) if callable(get_icon) else None
-        self.scale_button.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/scale32.png'))
+        self.scale_button.setIcon(app_icon(self.app, 'scale', 32))
         scale_grid.addWidget(self.scale_button, 4, 0, 1, 2)
 
         # #############################################################################################################
@@ -8883,30 +8872,21 @@ class AppGerberEditorUI:
         mark_grid.addLayout(hlay_ma, 4, 0, 1, 2)
 
         self.ma_threshold_button = FCButton(_("Mark"))
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('markarea', 32) if callable(get_icon) else None
-        self.ma_threshold_button.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/markarea32.png'))
+        self.ma_threshold_button.setIcon(app_icon(self.app, 'markarea', 32))
         self.ma_threshold_button.setToolTip(
             _("Mark the polygons that fit within limits.")
         )
         hlay_ma.addWidget(self.ma_threshold_button)
 
         self.ma_delete_button = FCButton(_("Delete"))
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('trash', 32) if callable(get_icon) else None
-        self.ma_delete_button.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/trash32.png'))
+        self.ma_delete_button.setIcon(app_icon(self.app, 'trash', 32))
         self.ma_delete_button.setToolTip(
             _("Delete all the marked polygons.")
         )
         hlay_ma.addWidget(self.ma_delete_button)
 
         self.ma_clear_button = FCButton(_("Clear"))
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('clean', 32) if callable(get_icon) else None
-        self.ma_clear_button.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/clean32.png'))
+        self.ma_clear_button.setIcon(app_icon(self.app, 'clean', 32))
         self.ma_clear_button.setToolTip(
             _("Clear all the markings.")
         )
@@ -8917,10 +8897,7 @@ class AppGerberEditorUI:
 
         # Editor
         self.exit_editor_button = FCButton(_('Exit Editor'), bold=True)
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('power', 16) if callable(get_icon) else None
-        self.exit_editor_button.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/power16.png'))
+        self.exit_editor_button.setIcon(app_icon(self.app, 'power', 16))
         self.exit_editor_button.setToolTip(
             _("Exit from Editor.")
         )

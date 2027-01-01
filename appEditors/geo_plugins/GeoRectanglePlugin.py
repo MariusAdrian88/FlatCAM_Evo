@@ -1,5 +1,6 @@
 
 from PyQt6 import QtWidgets, QtGui
+from appCommon.IconTheme import app_icon
 from appTool import AppToolEditor
 from appGUI.GUIElements import VerticalScrollArea, FCLabel, FCButton, GLay, FCFrame, FCDoubleSpinner, RadioSetCross, \
     RadioSet, NumericalEvalEntry
@@ -196,16 +197,10 @@ class RectangleEditorTool(AppToolEditor):
             # remove selections when adding a new rectangle
             self.draw_app.selected = []
             self.ui.add_button.set_value(_("Add"))
-            get_icon = getattr(self.app, 'get_icon', None)
-            _ic = get_icon('plus', 16) if callable(get_icon) else None
-            self.ui.add_button.setIcon(
-                _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+            self.ui.add_button.setIcon(app_icon(self.app, 'plus', 16))
         else:
             self.ui.add_button.set_value(_("Apply"))
-            get_icon = getattr(self.app, 'get_icon', None)
-            _ic = get_icon('apply', 32) if callable(get_icon) else None
-            self.ui.add_button.setIcon(
-                _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/apply32.png'))
+            self.ui.add_button.setIcon(app_icon(self.app, 'apply', 32))
 
     @property
     def length(self):
@@ -357,10 +352,7 @@ class RectangleEditorUI:
 
         # Buttons
         self.add_button = FCButton(_("Add"))
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('plus', 16) if callable(get_icon) else None
-        self.add_button.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+        self.add_button.setIcon(app_icon(self.app, 'plus', 16))
         grid0.addWidget(self.add_button, 18, 0, 1, 2)
 
         GLay.set_common_column_size([grid0, pos_grid, cor_grid, size_grid], 0)

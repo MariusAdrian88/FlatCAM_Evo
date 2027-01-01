@@ -1,4 +1,4 @@
-"""Classic and Circuit SVG icons with per-theme user colors and raster fallback."""
+"""Classic and Circuit SVG icons with per-theme user colors."""
 
 from __future__ import annotations
 
@@ -132,19 +132,23 @@ def _render_svg_text(svg_text, palette):
     return re.sub(r'<[^>]+>', paint, svg_text)
 
 
-class IconThemeResolver:
-    """Resolve and render themed SVG icons with legacy raster fallback."""
+def app_icon(app, name, size):
+    get_icon = getattr(app, 'get_icon', None)
+    if callable(get_icon):
+        icon = get_icon(name, size)
+        if isinstance(QtGui.QIcon, type) and isinstance(icon, QtGui.QIcon):
+            return icon
+    return IconThemeResolver().icon(name, size=size)
 
-    def __init__(self, icons_dir='assets/icons', light_resources='assets/resources',
-                 dark_resources='assets/resources/dark_resources', *, icon_set=None, options=None):
+
+class IconThemeResolver:
+    """Resolve and render themed SVG icons."""
+
+    def __init__(self, icons_dir='assets/icons', *, icon_set=None, options=None):
         options = options if options is not None else {}
         selected = icon_set or options.get('global_icon_set', 'classic')
         self.icon_set = 'circuit' if selected in ('circuit', 'duotone') else 'classic'
         self.icons_dir = Path(icons_dir) / self.icon_set
-        self.resource_dirs = {
-            'light': Path(light_resources),
-            'dark': Path(dark_resources),
-        }
         self._palettes = {}
         for theme in ICON_PALETTES:
             primary, secondary = icon_default_colors(self.icon_set, theme)
@@ -209,33 +213,8 @@ class IconThemeResolver:
         pixmap.setDevicePixelRatio(dpr)
         return QtGui.QIcon(pixmap)
 
-    def _legacy_raster_icon(self, original_name, canonical, theme, size):
-        resource_dir = self.resource_dirs.get(theme, self.resource_dirs['light'])
-        candidates = []
-        raw = str(original_name or '').strip().replace('\\', '/').rsplit('/', 1)[-1]
-        lower = raw.lower()
-        if lower.endswith('.png'):
-            candidates.append(raw)
-        if canonical:
-            candidates.append(f'{canonical}{int(size)}.png')
-            candidates.append(f'{canonical}_{int(size)}.png')
-            candidates.append(f'{canonical}.png')
-            # Keep compatibility for names whose canonical form still includes the
-            # size (no known size suffix matched) by trying the raw basename.
-        if raw and raw not in candidates:
-            candidates.append(raw)
-        seen = set()
-        for filename in candidates:
-            if not filename or filename in seen:
-                continue
-            seen.add(filename)
-            path = resource_dir / filename
-            if path.is_file():
-                return QtGui.QIcon(str(path))
-        return QtGui.QIcon()
-
     def icon(self, name, theme='light', size=32, dpr=1.0):
-        """Return a QIcon for *name*, preferring themed SVG over legacy rasters."""
+        """Return a themed QIcon, or a null icon for unavailable artwork."""
         canonical = self.normalize_name(name)
         if not canonical:
             return QtGui.QIcon()
@@ -244,17 +223,7 @@ class IconThemeResolver:
         if cached is not None:
             return cached
 
-        raster_key = (key, str(name))
-        if raster_key in self._cache:
-            return self._cache[raster_key]
         svg_path = self.resolve_svg_path(name)
-        if svg_path is not None:
-            icon = self._render_svg(svg_path, theme, size, dpr)
-            if not icon.isNull():
-                self._cache[key] = icon
-                return icon
-
-        icon = self._legacy_raster_icon(name, canonical, theme, size)
-        # Cache deterministic result (including null) to avoid repeated disk probes.
-        self._cache[raster_key] = icon
+        icon = self._render_svg(svg_path, theme, size, dpr) if svg_path is not None else QtGui.QIcon()
+        self._cache[key] = icon
         return icon

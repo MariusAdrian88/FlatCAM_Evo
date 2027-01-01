@@ -1,4 +1,5 @@
 
+from appCommon.IconTheme import app_icon
 from PyQt6 import QtWidgets, QtCore, QtGui      # noqa
 from PyQt6.QtCore import Qt     # noqa
 
@@ -19,7 +20,6 @@ import logging
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -219,7 +219,7 @@ class PaintUI:
         # Apply All Parameters Button
         # #############################################################################################################
         self.apply_param_to_all = FCButton(_("Apply parameters to all tools"))
-        self.apply_param_to_all.setIcon(icon_or_legacy(self.app, 'param_all', 32, '/param_all32.png'))
+        self.apply_param_to_all.setIcon(app_icon(self.app, 'param_all', 32))
         self.apply_param_to_all.setToolTip(
             _("The parameters in the current form will be applied\n"
               "on all the tools from the Tool Table.")
@@ -295,7 +295,7 @@ class PaintUI:
         # #############################################################################################################
         # Generate Paint Geometry Button
         self.generate_button = FCButton(_('Generate Geometry'), bold=True)
-        self.generate_button.setIcon(icon_or_legacy(self.app, 'geometry', 32, '/geometry32.png'))
+        self.generate_button.setIcon(app_icon(self.app, 'geometry', 32))
         self.generate_button.setToolTip(
             _("Create a Geometry Object which paints the polygons.")
         )
@@ -305,7 +305,7 @@ class PaintUI:
 
         # ## Reset Tool
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
+        self.reset_button.setIcon(app_icon(self.app, 'reset', 32))
         self.reset_button.setToolTip(
             _("Will reset the tool parameters.")
         )

@@ -1,4 +1,5 @@
-from PyQt6 import QtWidgets, QtCore, QtGui
+from appCommon.IconTheme import app_icon
+from PyQt6 import QtWidgets, QtCore
 from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCCheckBox, \
     RadioSet, FCDoubleSpinner, FCTable, checkbox_column_width, FCTableCheckBox
 from appPlugins.ToolExtract import ExtractGen
@@ -6,7 +7,6 @@ from appPlugins.ToolExtract import ExtractGen
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -233,7 +233,7 @@ class ExtractUI:
         prop_grid.addWidget(self.factor_label, 2, 0)
         prop_grid.addWidget(self.factor_entry, 2, 1)
         self.e_drills_button = FCButton(_("Extract Drills"), bold=True)
-        self.e_drills_button.setIcon(icon_or_legacy(self.app, 'drill', 16, '/drill16.png'))
+        self.e_drills_button.setIcon(app_icon(self.app, 'drill', 16))
         self.e_drills_button.setToolTip(_("Extract drills from a given Gerber file."))
         self.tools_box.addWidget(self.e_drills_button)
 
@@ -260,7 +260,7 @@ class ExtractUI:
         self.include_regions_cb.setToolTip(_("Also extract the copper regions (G36 areas) into the soldermask."))
         es_grid.addWidget(self.include_regions_cb, 1, 0, 1, 2)
         self.e_sm_button = FCButton(_("Extract Soldermask"))
-        self.e_sm_button.setIcon(icon_or_legacy(self.app, 'extract', 32, '/extract32.png'))
+        self.e_sm_button.setIcon(app_icon(self.app, 'extract', 32))
         self.e_sm_button.setToolTip(_("Extract soldermask from a given Gerber file."))
         self.e_sm_button.bold = True
         self.tools_box.addWidget(self.e_sm_button)
@@ -306,13 +306,13 @@ class ExtractUI:
         GLay.set_common_column_size(
             [grid1, grid_lay, ring_grid, ec_grid, prop_grid, fixed_grid, ring_grid, es_grid, pad_all_grid, pad_grid], 0)
         self.e_cut_button = FCButton(_("Extract Cutout"))
-        self.e_cut_button.setIcon(icon_or_legacy(self.app, 'extract', 32, '/extract32.png'))
+        self.e_cut_button.setIcon(app_icon(self.app, 'extract', 32))
         self.e_cut_button.setToolTip(_("Extract a cutout from a given Gerber file."))
         self.e_cut_button.bold = True
         self.tools_box.addWidget(self.e_cut_button)
         self.layout.addStretch(1)
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
+        self.reset_button.setIcon(app_icon(self.app, 'reset', 32))
         self.reset_button.setToolTip(_("Will reset the tool parameters."))
         self.layout.addWidget(self.reset_button)
         self.ring_frame.hide()

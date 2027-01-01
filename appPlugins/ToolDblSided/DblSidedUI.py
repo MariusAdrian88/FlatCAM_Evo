@@ -1,11 +1,11 @@
-from PyQt6 import QtWidgets, QtGui, QtCore
+from appCommon.IconTheme import app_icon
+from PyQt6 import QtWidgets, QtCore
 from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, RadioSet, \
     FCDoubleSpinner, FCComboBox2, NumericalEvalTupleEntry, FCCheckBox
 
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -193,7 +193,7 @@ class DsidedUI:
         self.pr_frame.setLayout(pr_hlay)
         self.add_point_button = QtWidgets.QToolButton()
         self.add_point_button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.add_point_button.setIcon(icon_or_legacy(self.app, 'plus', 16, '/plus16.png'))
+        self.add_point_button.setIcon(app_icon(self.app, 'plus', 16))
         self.add_point_button.setText(_("Add"))
         self.add_point_button.setToolTip(
             _("Add the coordinates in format <b>(x, y)</b> through which the mirroring axis\n "
@@ -249,7 +249,7 @@ class DsidedUI:
         grid_snap_ref.addWidget(self.pick_hole_button, 4, 0, 1, 2)
 
         self.mirror_button = FCButton(_("Mirror"), bold=True)
-        self.mirror_button.setIcon(icon_or_legacy(self.app, 'doubleside', 16, '/doubleside16.png'))
+        self.mirror_button.setIcon(app_icon(self.app, 'doubleside', 16))
         self.mirror_button.setToolTip(
             _("Mirrors (flips) the specified object around \n"
               "the specified axis. Does not create a new \n"
@@ -319,7 +319,7 @@ class DsidedUI:
         self.alignment_holes = NumericalEvalTupleEntry(border_color='#0069A9')
         self.alignment_holes.setPlaceholderText(_("Drill coordinates"))
         self.delete_drill_point_button = QtWidgets.QToolButton()
-        self.delete_drill_point_button.setIcon(icon_or_legacy(self.app, 'trash', 32, '/trash32.png'))
+        self.delete_drill_point_button.setIcon(app_icon(self.app, 'trash', 32))
         self.delete_drill_point_button.setToolTip(_("Delete the last coordinates tuple in the list."))
         hlay = QtWidgets.QHBoxLayout()
         hlay.addWidget(self.alignment_holes)
@@ -334,7 +334,7 @@ class DsidedUI:
         self.tools_box.addWidget(creation_frame)
 
         self.create_excellon_button = FCButton(_("Create Excellon Object"), bold=True)
-        self.create_excellon_button.setIcon(icon_or_legacy(self.app, 'drill', 32, '/drill32.png'))
+        self.create_excellon_button.setIcon(app_icon(self.app, 'drill', 32))
         self.create_excellon_button.setToolTip(
             _("Creates an Excellon Object containing the\n"
               "specified alignment holes and their mirror\n"
@@ -344,7 +344,7 @@ class DsidedUI:
         self.tools_box = common_box
         self.tools_box.addStretch(1)
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
+        self.reset_button.setIcon(app_icon(self.app, 'reset', 32))
         self.reset_button.setToolTip(_("Will reset the tool parameters."))
         self.tools_box.addWidget(self.reset_button)
         self.align_type_radio.activated_custom.connect(self.on_align_type_changed)

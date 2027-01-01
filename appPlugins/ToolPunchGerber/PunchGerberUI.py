@@ -1,11 +1,11 @@
-from PyQt6 import QtWidgets, QtCore, QtGui
+from appCommon.IconTheme import app_icon
+from PyQt6 import QtWidgets, QtCore
 from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCCheckBox, \
     RadioSet, FCDoubleSpinner, FCTable, FCTableCheckBox
 
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -236,22 +236,22 @@ class PunchUI:
         grid2.addWidget(self.punch_type_radio, 0, 1)
         sel_hlay = QtWidgets.QHBoxLayout()
         self.sel_all_btn = FCButton(_("Select All"))
-        self.sel_all_btn.setIcon(icon_or_legacy(self.app, 'select_all', 16, '/select_all.png'))
+        self.sel_all_btn.setIcon(app_icon(self.app, 'select_all', 16))
         self.sel_all_btn.setToolTip(_("Select all available."))
         self.clear_all_btn = FCButton(_("Deselect All"))
-        self.clear_all_btn.setIcon(icon_or_legacy(self.app, 'deselect_all', 32, '/deselect_all32.png'))
+        self.clear_all_btn.setIcon(app_icon(self.app, 'deselect_all', 32))
         self.clear_all_btn.setToolTip(_("Clear the selection."))
         sel_hlay.addWidget(self.sel_all_btn)
         sel_hlay.addWidget(self.clear_all_btn)
         grid2.addLayout(sel_hlay, 2, 0, 1, 2)
         self.punch_object_button = FCButton(_("Punch Gerber"), bold=True)
-        self.punch_object_button.setIcon(icon_or_legacy(self.app, 'punch', 32, '/punch32.png'))
+        self.punch_object_button.setIcon(app_icon(self.app, 'punch', 32))
         self.punch_object_button.setToolTip(
             _("Create a new Gerber object with holes punched in the selected pads."))
         self.tools_box.addWidget(self.punch_object_button)
         self.layout.addStretch(1)
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
+        self.reset_button.setIcon(app_icon(self.app, 'reset', 32))
         self.reset_button.setToolTip(_("Will reset the tool parameters."))
         self.layout.addWidget(self.reset_button)
         self.circular_ring_entry.setEnabled(False)

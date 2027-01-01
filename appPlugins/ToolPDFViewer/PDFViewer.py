@@ -1,5 +1,6 @@
 """Independent, retained-byte PDF tabs. All Qt document and view work stays on the GUI thread."""
 
+from appCommon.IconTheme import app_icon
 import math
 from pathlib import Path
 
@@ -11,7 +12,6 @@ from .PDFViewerUI import PDFViewerUI
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -156,7 +156,7 @@ class PDFViewer(QtCore.QObject):
         if not self.on_gui_thread('open_bytes', (data, display_name, owner)):
             return None
         try:
-            tab = PDFViewerUI(data, display_name, owner, resource_location=self.app.resource_location)
+            tab = PDFViewerUI(data, display_name, owner, app=self.app)
         except (ValueError, RuntimeError) as error:
             self.app.inform.emit('[ERROR_NOTCL] %s' % error)
             return None
@@ -229,9 +229,9 @@ class PDFViewer(QtCore.QObject):
 
     def context_menu(self, tab, position):
         menu = QtWidgets.QMenu(tab)
-        menu.addAction(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'),
+        menu.addAction(app_icon(self.app, 'save_as', 64),
                        _('Save...'), lambda: self.save(tab))
-        menu.addAction(icon_or_legacy(self.app, 'printer', 32, '/printer32.png'),
+        menu.addAction(app_icon(self.app, 'printer', 32),
                        _('Print...'), lambda: self.print_document(tab))
         menu.exec(tab.view.viewport().mapToGlobal(position))
 

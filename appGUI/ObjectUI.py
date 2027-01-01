@@ -13,7 +13,6 @@
 
 from appGUI.GUIElements import *
 import sys
-from appGUI.icon_fallback import icon_or_legacy
 
 import gettext
 import appTranslation as fcTranslate
@@ -160,7 +159,7 @@ class ObjectUI(QtWidgets.QWidget):
             self.common_grid.addWidget(self.offset_button, 4, 1)
 
             self.transformations_button = FCButton(_('Transformations'))
-            self.transformations_button.setIcon(icon_or_legacy(self.app, 'transform', 24, '/transform.png'))
+            self.transformations_button.setIcon(self._get_icon('transform', 24))
             self.transformations_button.setToolTip(
                 _("Geometrical transformations of the current object.")
             )
@@ -257,7 +256,7 @@ class GerberObjectUI(ObjectUI):
 
         # Editor
         self.editor_button = FCButton(_('Gerber Editor'), bold=True)
-        self.editor_button.setIcon(icon_or_legacy(self.app, 'edit_file', 32, '/edit_file32.png'))
+        self.editor_button.setIcon(self._get_icon('edit_file', 32))
         self.editor_button.setToolTip(
             _("Start the Object Editor")
         )
@@ -265,12 +264,12 @@ class GerberObjectUI(ObjectUI):
 
         # INFO CB
         self.info_button = FCButton('%s' % _("INFO"), checkable=True, bold=True)
-        self.info_button.setIcon(icon_or_legacy(self.app, 'properties', 32, '/properties32.png'))
+        self.info_button.setIcon(self._get_icon('properties', 32))
         self.info_button.setToolTip(_("Show the Object Attributes."))
         info_row = QtWidgets.QHBoxLayout()
         info_row.addWidget(self.info_button)
         self.view_3d_button = FCButton(_("3D View"), bold=True)
-        self.view_3d_button.setIcon(icon_or_legacy(self.app, '3d_area', 32, '/3d_area32.png'))
+        self.view_3d_button.setIcon(self._get_icon('3d_area', 32))
         self.view_3d_button.setToolTip(_("View Gerber and Excellon objects as a 3D PCB board."))
         info_row.addWidget(self.view_3d_button)
         self.custom_box.addLayout(info_row)
@@ -401,7 +400,7 @@ class GerberObjectUI(ObjectUI):
 
         # ## Board cutout
         self.generate_cutout_button = FCButton(_('Cutout'))
-        self.generate_cutout_button.setIcon(icon_or_legacy(self.app, 'cut', 32, '/cut32.png'))
+        self.generate_cutout_button.setIcon(self._get_icon('cut', 32))
         self.generate_cutout_button.setToolTip(
             _("Generate the geometry for\n"
               "the board cutout.")
@@ -416,7 +415,7 @@ class GerberObjectUI(ObjectUI):
 
         # ## Film Plugin
         self.generate_film_button = FCButton(_("Film"))
-        self.generate_film_button.setIcon(icon_or_legacy(self.app, 'film', 32, '/film32.png'))
+        self.generate_film_button.setIcon(self._get_icon('film', 32))
         self.generate_film_button.setToolTip(
             _("Create a positive/negative film for UV exposure.")
         )
@@ -430,7 +429,7 @@ class GerberObjectUI(ObjectUI):
 
         # ## Clear non-copper regions
         self.generate_ncc_button = FCButton(_('NCC'))
-        self.generate_ncc_button.setIcon(icon_or_legacy(self.app, 'eraser26', 26, '/eraser26.png'))
+        self.generate_ncc_button.setIcon(self._get_icon('eraser26', 26))
         self.generate_ncc_button.setToolTip(
             _("Create the Geometry Object\n"
               "for non-copper routing.")
@@ -445,7 +444,7 @@ class GerberObjectUI(ObjectUI):
 
         # Follow Plugin
         self.generate_follow_button = FCButton(_('Follow'))
-        self.generate_follow_button.setIcon(icon_or_legacy(self.app, 'follow', 32, '/follow32.png'))
+        self.generate_follow_button.setIcon(self._get_icon('follow', 32))
         self.generate_follow_button.setToolTip(
             _("Generate a 'Follow' geometry.\n"
               "This means that it will cut through\n"
@@ -519,7 +518,7 @@ class GerberObjectUI(ObjectUI):
         )
 
         self.generate_noncopper_button = FCButton(_('Generate Geometry'))
-        self.generate_noncopper_button.setIcon(icon_or_legacy(self.app, 'geometry', 32, '/geometry32.png'))
+        self.generate_noncopper_button.setIcon(self._get_icon('geometry', 32))
         grid_ncc.addWidget(self.noncopper_rounded_cb, 4, 0)
         grid_ncc.addWidget(self.generate_noncopper_button, 4, 1, 1, 2)
 
@@ -564,7 +563,7 @@ class GerberObjectUI(ObjectUI):
         )
 
         self.generate_bb_button = FCButton(_('Generate Geometry'))
-        self.generate_bb_button.setIcon(icon_or_legacy(self.app, 'geometry', 32, '/geometry32.png'))
+        self.generate_bb_button.setIcon(self._get_icon('geometry', 32))
         self.generate_bb_button.setToolTip(
             _("Generate the Geometry object.")
         )
@@ -645,7 +644,7 @@ class ExcellonObjectUI(ObjectUI):
 
         # Editor
         self.editor_button = FCButton(_('Excellon Editor'), bold=True)
-        self.editor_button.setIcon(icon_or_legacy(self.app, 'edit_file', 32, '/edit_file32.png'))
+        self.editor_button.setIcon(self._get_icon('edit_file', 32))
 
         self.editor_button.setToolTip(
             _("Start the Object Editor")
@@ -654,12 +653,12 @@ class ExcellonObjectUI(ObjectUI):
 
         # INFO CB
         self.info_button = FCButton('%s' % _("INFO"), checkable=True, bold=True)
-        self.info_button.setIcon(icon_or_legacy(self.app, 'properties', 32, '/properties32.png'))
+        self.info_button.setIcon(self._get_icon('properties', 32))
         self.info_button.setToolTip(_("Show the Object Attributes."))
         info_row = QtWidgets.QHBoxLayout()
         info_row.addWidget(self.info_button)
         self.view_3d_button = FCButton(_("3D View"), bold=True)
-        self.view_3d_button.setIcon(icon_or_legacy(self.app, '3d_area', 32, '/3d_area32.png'))
+        self.view_3d_button.setIcon(self._get_icon('3d_area', 32))
         self.view_3d_button.setToolTip(_("View the board with this object's drill holes and slots."))
         info_row.addWidget(self.view_3d_button)
         self.custom_box.addLayout(info_row)
@@ -779,7 +778,7 @@ class ExcellonObjectUI(ObjectUI):
 
         # Drilling Tool - will create GCode for drill holes
         self.drill_button = FCButton(_("Drilling"), bold=True)
-        self.drill_button.setIcon(icon_or_legacy(self.app, 'drilling_tool', 32, '/drilling_tool32.png'))
+        self.drill_button.setIcon(self._get_icon('drilling_tool', 32))
         self.drill_button.setToolTip(
             _("Generate GCode from the drill holes in an Excellon object.")
         )
@@ -939,7 +938,7 @@ class GeometryObjectUI(ObjectUI):
 
         # Editor
         self.editor_button = FCButton(_('Geometry Editor'), bold=True)
-        self.editor_button.setIcon(icon_or_legacy(self.app, 'edit_file', 32, '/edit_file32.png'))
+        self.editor_button.setIcon(self._get_icon('edit_file', 32))
 
         self.editor_button.setToolTip(
             _("Start the Object Editor")
@@ -948,12 +947,12 @@ class GeometryObjectUI(ObjectUI):
 
         # INFO CB
         self.info_button = FCButton('%s' % _("INFO"), checkable=True, bold=True)
-        self.info_button.setIcon(icon_or_legacy(self.app, 'properties', 32, '/properties32.png'))
+        self.info_button.setIcon(self._get_icon('properties', 32))
         self.info_button.setToolTip(_("Show the Object Attributes."))
         info_row = QtWidgets.QHBoxLayout()
         info_row.addWidget(self.info_button)
         self.view_3d_button = FCButton(_("3D View"), bold=True)
-        self.view_3d_button.setIcon(icon_or_legacy(self.app, '3d_area', 32, '/3d_area32.png'))
+        self.view_3d_button.setIcon(self._get_icon('3d_area', 32))
         self.view_3d_button.setToolTip(_("Preview the stored cutting paths and tool widths in 3D."))
         self.view_3d_button.setEnabled(False)
         info_row.addWidget(self.view_3d_button)
@@ -1077,7 +1076,7 @@ class GeometryObjectUI(ObjectUI):
 
         # Paint Button
         self.paint_tool_button = FCButton(_('Paint'))
-        self.paint_tool_button.setIcon(icon_or_legacy(self.app, 'paint', 32, '/paint32.png'))
+        self.paint_tool_button.setIcon(self._get_icon('paint', 32))
         self.paint_tool_button.setToolTip(
             _("Creates tool paths to cover the\n"
               "whole area of a polygon.")
@@ -1087,7 +1086,7 @@ class GeometryObjectUI(ObjectUI):
 
         # NCC Tool
         self.generate_ncc_button = FCButton(_('NCC'))
-        self.generate_ncc_button.setIcon(icon_or_legacy(self.app, 'eraser26', 26, '/eraser26.png'))
+        self.generate_ncc_button.setIcon(self._get_icon('eraser26', 26))
         self.generate_ncc_button.setToolTip(
             _("Create the Geometry Object\n"
               "for non-copper routing.")
@@ -1149,7 +1148,7 @@ class GeometryObjectUI(ObjectUI):
 
         # Calculate vertexes button
         self.vertex_points_btn = FCButton(_("Calculate"))
-        # self.vertex_points_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/simplify32.png'))
+        # self.vertex_points_btn.setIcon(self._get_icon('simplify', 32))
         self.vertex_points_btn.setToolTip(
             _("Calculate the number of vertex points in the geometry.")
         )
@@ -1178,7 +1177,7 @@ class GeometryObjectUI(ObjectUI):
 
         # Simplification button
         self.simplification_btn = FCButton(_("Simplify"))
-        # self.simplification_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/simplify32.png'))
+        # self.simplification_btn.setIcon(self._get_icon('simplify', 32))
         self.simplification_btn.setToolTip(
             _("Simplify a geometry element by reducing its vertex points number.")
         )
@@ -1271,14 +1270,14 @@ class CNCObjectUI(ObjectUI):
 
         # Editor
         self.editor_button = FCButton(_('GCode Editor'), bold=True)
-        self.editor_button.setIcon(icon_or_legacy(self.app, 'edit_file', 32, '/edit_file32.png'))
+        self.editor_button.setIcon(self._get_icon('edit_file', 32))
 
         self.editor_button.setToolTip(_("Start the Object Editor"))
         self.custom_box.addWidget(self.editor_button)
 
         # INFO CB
         self.info_button = FCButton('%s' % _("INFO"), checkable=True, bold=True)
-        self.info_button.setIcon(icon_or_legacy(self.app, 'properties', 32, '/properties32.png'))
+        self.info_button.setIcon(self._get_icon('properties', 32))
         self.info_button.setToolTip(_("Show the Object Attributes."))
         self.custom_box.addWidget(self.info_button)
 
@@ -1457,13 +1456,13 @@ class CNCObjectUI(ObjectUI):
         plugins_frame.setLayout(plugins_grid)
 
         self.transformations_button = FCButton(_('Transformations'), bold=True)
-        self.transformations_button.setIcon(icon_or_legacy(self.app, 'transform', 24, '/transform.png'))
+        self.transformations_button.setIcon(self._get_icon('transform', 24))
         self.transformations_button.setToolTip(_("Open the Transformation plugin for the selected objects."))
         plugins_grid.addWidget(self.transformations_button, 0, 0)
 
         # Levelling Tool - will process the generated GCode using a Height Map generating levelled GCode
         self.autolevel_button = FCButton(_('Levelling'), bold=True)
-        self.autolevel_button.setIcon(icon_or_legacy(self.app, 'level', 32, '/level32.png'))
+        self.autolevel_button.setIcon(self._get_icon('level', 32))
         self.autolevel_button.setToolTip(
             _("Generate CNC Code with auto-levelled paths.")
         )
@@ -1480,7 +1479,7 @@ class CNCObjectUI(ObjectUI):
         # self.autolevel_button.setToolTip("DISABLED. Work in progress!")
 
         self.milled_check_button = FCButton(_('Milled Check'), bold=True)
-        self.milled_check_button.setIcon(icon_or_legacy(self.app, 'rules', 32, '/rules32.png'))
+        self.milled_check_button.setIcon(self._get_icon('rules', 32))
         plugins_grid.addWidget(self.milled_check_button, 3, 0)
 
         # #############################################################################################################
@@ -1491,7 +1490,7 @@ class CNCObjectUI(ObjectUI):
 
         # Save Button
         self.export_gcode_button = FCButton(_('Save'))
-        self.export_gcode_button.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
+        self.export_gcode_button.setIcon(self._get_icon('save_as', 64))
         self.export_gcode_button.setToolTip(
             _("Opens dialog to save CNC Code file.")
         )
@@ -1501,7 +1500,7 @@ class CNCObjectUI(ObjectUI):
 
         self.review_gcode_button = QtWidgets.QToolButton()
         self.review_gcode_button.setToolTip(_("Review CNC Code."))
-        self.review_gcode_button.setIcon(icon_or_legacy(self.app, 'find', 32, '/find32.png'))
+        self.review_gcode_button.setIcon(self._get_icon('find', 32))
         g_export_lay.addWidget(self.review_gcode_button)
 
         self.custom_box.addStretch(1)
@@ -1714,7 +1713,7 @@ class DocumentObjectUI(ObjectUI):
             _("Set the selection color when doing text selection.")
         )
 
-        self.sel_color_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
+        self.sel_color_entry = FCColorEntry(icon=self._get_icon('set_colors', 64))
 
         e_grid.addWidget(self.sel_color_label, 2, 0)
         e_grid.addWidget(self.sel_color_entry, 2, 1)

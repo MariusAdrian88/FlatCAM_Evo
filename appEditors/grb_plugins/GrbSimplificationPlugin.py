@@ -1,5 +1,6 @@
 
 from PyQt6 import QtWidgets, QtGui, QtCore
+from appCommon.IconTheme import app_icon
 from appTool import AppToolEditor
 from appGUI.GUIElements import VerticalScrollArea, FCLabel, FCButton, FCFrame, GLay, FCTextEdit, FCEntry, \
     FCDoubleSpinner
@@ -198,10 +199,7 @@ class SimplificationEditorUI:
 
         # Simplification button
         self.simplification_btn = FCButton(_("Simplify"), bold=True)
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('simplify', 32) if callable(get_icon) else None
-        self.simplification_btn.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/simplify32.png'))
+        self.simplification_btn.setIcon(app_icon(self.app, 'simplify', 32))
         self.simplification_btn.setToolTip(
             _("Simplify a geometry element by reducing its vertex points number.")
         )

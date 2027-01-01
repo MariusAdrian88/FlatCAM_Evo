@@ -5,7 +5,8 @@
 # MIT Licence                                              #
 # ##########################################################
 
-from PyQt6 import QtWidgets, QtCore, QtGui
+from appCommon.IconTheme import app_icon
+from PyQt6 import QtWidgets, QtCore
 from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCCheckBox, \
     FCDoubleSpinner, NumericalEvalTupleEntry, OptionalInputSection, FCChoiceComboBox
 from appPlugins.ToolTransform.TransformGen import moveto_choices
@@ -13,7 +14,6 @@ from appPlugins.ToolTransform.TransformGen import moveto_choices
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -100,9 +100,9 @@ class TransformUI:
         self.type_obj_combo.addItem(_("Excellon"))
         self.type_obj_combo.addItem(_("Geometry"))
 
-        self.type_obj_combo.setItemIcon(0, QtGui.QIcon(self.app.resource_location + "/flatcam_icon16.png"))
-        self.type_obj_combo.setItemIcon(1, icon_or_legacy(self.app, 'drill', 16, '/drill16.png'))
-        self.type_obj_combo.setItemIcon(2, icon_or_legacy(self.app, 'geometry', 16, '/geometry16.png'))
+        self.type_obj_combo.setItemIcon(0, app_icon(self.app, 'gerber16_project', 16))
+        self.type_obj_combo.setItemIcon(1, app_icon(self.app, 'drill', 16))
+        self.type_obj_combo.setItemIcon(2, app_icon(self.app, 'geometry', 16))
 
         ref_grid.addWidget(self.type_object_label, 6, 0)
         ref_grid.addWidget(self.type_obj_combo, 6, 1, 1, 2)
@@ -532,7 +532,7 @@ class TransformUI:
 
         # ## Reset Tool
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
+        self.reset_button.setIcon(app_icon(self.app, 'reset', 32))
         self.reset_button.setToolTip(
             _("Will reset the tool parameters.")
         )

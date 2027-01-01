@@ -4,13 +4,13 @@
 # MIT Licence                                              #
 # ##########################################################
 
-from PyQt6 import QtWidgets, QtGui, QtCore
+from appCommon.IconTheme import app_icon
+from PyQt6 import QtWidgets, QtCore
 from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCCheckBox, FCDoubleSpinner, RadioSet
 
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -119,7 +119,7 @@ class CompareUI:
         # Buttons
         # #############################################################################################################
         self.compare_button = FCButton(_("Compare"), bold=True)
-        self.compare_button.setIcon(icon_or_legacy(self.app, 'compare', 64, '/compare64.png'))
+        self.compare_button.setIcon(app_icon(self.app, 'compare', 64))
         self.compare_button.setToolTip(_("Compare the objects. A new click replaces a running comparison."))
         self.tools_box.addWidget(self.compare_button)
 
@@ -127,7 +127,7 @@ class CompareUI:
 
         # ## Reset Tool
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
+        self.reset_button.setIcon(app_icon(self.app, 'reset', 32))
         self.reset_button.setToolTip(_("Will reset the tool parameters."))
         self.tools_box.addWidget(self.reset_button)
 

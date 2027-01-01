@@ -17,7 +17,7 @@ import numpy as np
 
 from appCommon.SafeEval import safe_eval
 from appPlugins.Common.editor_state import refuse_transform
-from appGUI.icon_fallback import icon_or_legacy
+from appCommon.IconTheme import app_icon
 
 from camlib import (affine_mirror_matrix, affine_rotate_matrix, affine_skew_matrix, affine_translate_matrix, app_option)
 from appHandlers.appHistory import object_state, restore_object_state, supports_matrix, transform_metadata
@@ -262,7 +262,7 @@ class AppObjectOps(QtCore.QObject):
                                                  min=-360, max=360, decimals=4,
                                                  init_val=float(app_option(self, 'tools_transform_rotate', 90)),
                                                  parent=self.ui)
-                rotatebox.setWindowIcon(icon_or_legacy(self.app, 'rotate', 48, '/rotate.png'))
+                rotatebox.setWindowIcon(app_icon(self.app, 'rotate', 48))
                 num, ok = rotatebox.get_value()
             else:
                 num = preset
@@ -332,7 +332,7 @@ class AppObjectOps(QtCore.QObject):
                                             min=-360, max=360, decimals=4,
                                             init_val=float(app_option(self, 'tools_transform_skew_x', 0.0)),
                                             parent=self.ui)
-            skewxbox.setWindowIcon(icon_or_legacy(self.app, 'skewX', 40, '/skewX.png'))
+            skewxbox.setWindowIcon(app_icon(self.app, 'skewX', 40))
             num, ok = skewxbox.get_value()
             if ok:
                 # first get a bounding box to fit all
@@ -395,7 +395,7 @@ class AppObjectOps(QtCore.QObject):
                                             min=-360, max=360, decimals=4,
                                             init_val=float(app_option(self, 'tools_transform_skew_y', 0.0)),
                                             parent=self.ui)
-            skewybox.setWindowIcon(icon_or_legacy(self.app, 'skewY', 40, '/skewY.png'))
+            skewybox.setWindowIcon(app_icon(self.app, 'skewY', 40))
             num, ok = skewybox.get_value()
             if ok:
                 # first get a bounding box to fit all
@@ -713,11 +713,9 @@ class AppObjectOps(QtCore.QObject):
             else:
                 dia_box_location = None
 
-            get_icon = getattr(self.app, 'get_icon', None)
-            _ic = get_icon('jump_to', 32) if callable(get_icon) else None
             dia_box = DialogBoxRadio(title=_("Jump to ..."),
                                      label=_("Enter the coordinates in format X,Y:"),
-                                     icon=_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/jump_to32.png'),
+                                     icon=app_icon(self.app, 'jump_to', 32),
                                      initial_text=dia_box_location,
                                      reference=app_option(self, 'global_jump_ref', 'abs'),
                                      parent=self.ui)
@@ -797,10 +795,8 @@ class AppObjectOps(QtCore.QObject):
             {"label": _("B Right"), "value": "br"},
             {"label": _("Center"), "value": "c"}
         ]
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('locate', 16) if callable(get_icon) else None
         dia_box = DialogBoxChoice(title=_("Locate ..."),
-                                  icon=_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/locate16.png'),
+                                  icon=app_icon(self.app, 'locate', 16),
                                   choices=choices,
                                   default_choice=app_option(self, 'global_locate_pt', 'bl'),
                                   parent=self.ui)
@@ -909,7 +905,7 @@ class AppObjectOps(QtCore.QObject):
 
             dia_box = DialogBoxRadio(title=_("Move to ..."),
                                      label=_("Enter the coordinates in format X,Y:"),
-                                     icon=icon_or_legacy(self.app, 'move32_bis', 32, '/move32_bis.png'),
+                                     icon=app_icon(self.app, 'move32_bis', 32),
                                      initial_text=dia_box_location,
                                      reference=app_option(self, 'global_move_ref', 'abs'),
                                      parent=self.ui)
@@ -1135,10 +1131,7 @@ class AppObjectOps(QtCore.QObject):
                 msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
                 msgbox.setText('<b>%s</b>' % title)
                 msgbox.setInformativeText(txt)
-                get_icon = getattr(self.app, 'get_icon', None)
-                _ds_icon = get_icon('deleteshape', 32) if callable(get_icon) else None
-                _ds_icon = _ds_icon if isinstance(_ds_icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/deleteshape32.png')
-                msgbox.setIconPixmap(_ds_icon.pixmap(32, 32))
+                msgbox.setIconPixmap(app_icon(self.app, 'deleteshape', 32).pixmap(32, 32))
 
                 bt_ok = msgbox.addButton(_('Ok'), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
                 msgbox.addButton(_('Cancel'), QtWidgets.QMessageBox.ButtonRole.RejectRole)

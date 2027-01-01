@@ -1,6 +1,7 @@
 
 from appHandlers.appHistory import history_of
-from PyQt6 import QtCore, QtGui
+from PyQt6 import QtCore
+from appCommon.IconTheme import app_icon
 
 from appObjects.ObjectCollection import GeometryObject, GerberObject, ExcellonObject
 from appGUI.GUIElements import DialogBoxChoice
@@ -672,10 +673,8 @@ class appEditor(QtCore.QObject):
             {"label": _("Quadrant 4"), "value": "br"},
             {"label": _("Center"), "value": "c"}
         ]
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('origin3_', 32) if callable(get_icon) else None
         dia_box = DialogBoxChoice(title='%s:' % _("Custom Origin"),
-                                  icon=_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/origin3_32.png'),
+                                  icon=app_icon(self.app, 'origin3_', 32),
                                   choices=choices,
                                   default_choice='c',
                                   parent=self.app.ui)

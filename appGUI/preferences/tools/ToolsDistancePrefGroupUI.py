@@ -1,6 +1,5 @@
-from PyQt6 import QtGui
-from appGUI.icon_fallback import icon_or_legacy
 
+from appCommon.IconTheme import app_icon
 from appGUI.GUIElements import FCLabel, FCFrame, GLay, FCColorEntry, FCDoubleSpinner, FCSpinner, FCCheckBox
 from appGUI.preferences.OptionsGroupUI import OptionsGroupUI
 
@@ -21,7 +20,7 @@ class ToolsDistancePrefGroupUI(OptionsGroupUI):
         self.setTitle(str(_("Distance Plugin")))
         self.decimals = app.decimals
         self.options = app.options
-        icon = icon_or_legacy(app, 'set_colors', 64, '/set_colors64.png')
+        icon = app_icon(app, 'set_colors', 64)
 
         # Dimension lines
         dim_label = FCLabel('%s' % _("Dimension Lines"), bold=True)

@@ -5,7 +5,8 @@
 # MIT Licence                                              #
 # ##########################################################
 
-from PyQt6 import QtWidgets, QtCore, QtGui
+from appCommon.IconTheme import app_icon
+from PyQt6 import QtWidgets, QtCore
 from appTool import AppTool
 from defaults import AppDefaults
 from appGUI.GUIElements import VerticalScrollArea, GLay, FCComboBox, FCFileSaveDialog, \
@@ -32,7 +33,6 @@ from appObjects.CNCJobObject import gcode_file_options
 from appEditors.appTextEditor import AppTextEditor
 
 from io import StringIO
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -147,11 +147,11 @@ class SolderPaste(AppTool):
         self.ui.tools_table.setupContextMenu()
         self.ui.tools_table.addContextMenu(
             _("Add"), lambda: self.on_tool_add(dia=None, muted=None),
-            icon=icon_or_legacy(self.app, 'plus', 16, '/plus16.png'))
+            icon=app_icon(self.app, 'plus', 16))
         self.ui.tools_table.addContextMenu(
             _("Delete"), lambda:
             self.on_tool_delete(rows_to_delete=None, all_tools=None),
-            icon=icon_or_legacy(self.app, 'delete', 32, '/delete32.png')
+            icon=app_icon(self.app, 'delete', 32)
         )
 
     def connect_signals_at_init(self):
@@ -410,7 +410,7 @@ class SolderPaste(AppTool):
         tool_add_popup = FCInputSpinner(title='%s...' % _("New Tool"),
                                         text='%s:' % _('Enter a Tool Diameter'),
                                         min=0.0000, max=100.0000, decimals=self.decimals, step=0.1)
-        tool_add_popup.setWindowIcon(icon_or_legacy(self.app, 'letter_t_', 32, '/letter_t_32.png'))
+        tool_add_popup.setWindowIcon(app_icon(self.app, 'letter_t_', 32))
 
         val, ok = tool_add_popup.get_value()
         if ok:

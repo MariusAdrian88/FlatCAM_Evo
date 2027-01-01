@@ -10,8 +10,7 @@ import appTranslation as fcTranslate
 from appCommon.RegisterFileKeywords import Extensions
 from appGUI.AboutContent import PROGRAMMERS, TRANSLATORS, REPOSITORY, WIKI, license_text, attributions_text
 from appGUI.GUIElements import add_case_variants
-from appGUI.icon_fallback import icon_or_legacy
-from appGUI.ImportDialog import KEY_ROLE, import_entries
+from appGUI.ImportDialog import KEY_ROLE, entry_icon, import_entries
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -29,14 +28,9 @@ SELECTED_KEY = 'global_welcome_selected'
 def welcome_entries(app):
     imports = {entry['key']: dict(entry) for title, entries in import_entries(app) for entry in entries}
 
-    def entry(key, title, ext, creates, text, icon=None, icon_name=None, icon_size=16):
-        d = {'key': key, 'title': title, 'ext': ext, 'creates': creates, 'text': text}
-        if icon_name is not None:
-            d['icon_name'] = icon_name
-            d['icon_size'] = icon_size
-        else:
-            d['icon'] = app.resource_location + '/' + icon
-        return d
+    def entry(key, title, ext, creates, text, icon_name, icon_size=16):
+        return {'key': key, 'title': title, 'ext': ext, 'creates': creates, 'text': text,
+                'icon_name': icon_name, 'icon_size': icon_size}
 
     project = entry('project', _('FlatCAM Evo Project'), '.FlatPrj', _('Project'),
                     _('Open a saved project or start an empty, untitled project.'),
@@ -55,7 +49,7 @@ def welcome_entries(app):
               '.gbr .ger .gtl .gbl .gts .gbs .gtp .gbp .gto .gbo .gm1 .gml .gm3 .gko .cmp .sol '
               '.stc .sts .plc .pls .crc .crs .tsm .bsm .ly2 .ly15 .dim .mil .grb .top .bot .smt '
               '.smb .sst .ssb .spt .spb .pho .gdo .art .gbd .outline .gdl .gme', _('Gerber object'),
-              _('Open PCB artwork, or create a blank Gerber object.'), 'flatcam_icon16.png'),
+              _('Open PCB artwork, or create a blank Gerber object.'), icon_name='gerber16_project'),
         entry('excellon', _('Excellon'), '.drl .txt .xln .drd .tap .exc .ncd .xnc', _('Excellon object'),
               _('Open drilling data, or create a blank Excellon object.'), icon_name='drill', icon_size=16),
         dict(imports['odb'], title=_('ODB++'), icon_name='odb', icon_size=64),
@@ -457,19 +451,7 @@ class WelcomeDialog(QtWidgets.QDialog):
             for entry in entries:
                 item = QtWidgets.QTreeWidgetItem(group, [entry['title']])
                 item.setData(0, KEY_ROLE, entry['key'])
-                icon_name = entry.get('icon_name')
-                if icon_name:
-                    get_icon = getattr(self.app, 'get_icon', None)
-                    icon = get_icon(icon_name, entry.get('icon_size', 16)) if callable(get_icon) else None
-                    if not isinstance(icon, QtGui.QIcon):
-                        icon = QtGui.QIcon()
-                else:
-                    icon_path = entry['icon']
-                    if self.dark:
-                        dark_path = os.path.join(os.path.dirname(icon_path), 'dark_resources', os.path.basename(icon_path))
-                        if os.path.isfile(dark_path):
-                            icon_path = dark_path
-                    icon = QtGui.QIcon(icon_path)
+                icon = entry_icon(self.app, entry)
                 pixmap = icon.pixmap(self.tree.iconSize(), self.devicePixelRatioF())
                 if not pixmap.isNull():
                     painter = QtGui.QPainter(pixmap)
@@ -849,8 +831,8 @@ class WelcomeDialog(QtWidgets.QDialog):
         folder = os.path.dirname(os.path.abspath(item.data(KEY_ROLE)))
         # Use the application theme without inheriting the Welcome dialog's styling.
         menu = QtWidgets.QMenu()
-        open_folder = menu.addAction(icon_or_legacy(self.app, 'folder32_bis', 32, '/folder32_bis.png'), _('Open folder'))
-        copy_link = menu.addAction(icon_or_legacy(self.app, 'copy', 32, '/copy.png'), _('Copy link'))
+        open_folder = menu.addAction(self.app.get_icon('folder32_bis', 32), _('Open folder'))
+        copy_link = menu.addAction(self.app.get_icon('copy', 32), _('Copy link'))
         action = menu.exec(self.recent_list.viewport().mapToGlobal(pos))
         if action == copy_link:
             QtWidgets.QApplication.clipboard().setText(folder)

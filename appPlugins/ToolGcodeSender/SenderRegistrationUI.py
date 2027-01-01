@@ -13,12 +13,13 @@ Nothing here moves the machine. The only machine command is the guarded Stop
 (feed hold) for manual positioning.
 """
 
+from appCommon.IconTheme import app_icon
 import gettext
 import builtins
 import logging
 import math
 
-from PyQt6 import QtWidgets, QtCore, QtGui
+from PyQt6 import QtWidgets, QtCore
 from shapely import affinity
 
 from appGUI.GUIElements import FCLabel, FCButton, FCDoubleSpinner
@@ -28,7 +29,6 @@ from appPlugins.ToolGcodeSender.CameraRegistration import (
     alignment_tolerance, apply_registration)
 
 import appTranslation as fcTranslate
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -411,7 +411,7 @@ class SenderRegistrationUI(QtWidgets.QWidget):
         menu = QtWidgets.QMenu(self)
         menu.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         delete_action = menu.addAction(
-            icon_or_legacy(self.app, 'delete', 32, '/delete32.png'), _("Delete entry"))
+            app_icon(self.app, 'delete', 32), _("Delete entry"))
         delete_action.setIconVisibleInMenu(True)
         delete_action.triggered.connect(lambda: self._remove_object_entry(obj))
         menu.exec(self.objects_list.viewport().mapToGlobal(position))

@@ -67,20 +67,7 @@ def test_app_uses_classic_by_default_and_circuit_when_selected(qapp, tmp_path, m
     assert dark.pixelColor(24, 16).name() == '#654321'
 
 
-def test_legacy_icons_use_the_matching_theme_when_no_svg_exists(qapp, tmp_path):
-    light = tmp_path / 'resources'
-    dark = light / 'dark_resources'
-    dark.mkdir(parents=True)
-    resolver = IconThemeResolver(tmp_path / 'icons', light, dark)
-    for theme, folder, color in [('light', light, '#0000ff'), ('dark', dark, '#ff00aa')]:
-        image = QtGui.QImage(32, 32, QtGui.QImage.Format.Format_ARGB32)
-        image.fill(QtGui.QColor(color))
-        assert image.save(str(folder / 'legacy32.png'))
-        assert _image(resolver.icon('legacy', theme=theme)).pixelColor(16, 16).name() == color
-    assert resolver.icon('missing').isNull()
-
-
-def test_both_sets_render_the_workbench_icons_without_raster_fallback(qapp, tmp_path):
+def test_both_sets_render_the_workbench_icons_without_raster_fallback(qapp):
     icons = Path(__file__).resolve().parents[1] / 'assets' / 'icons'
     names = {path.stem for path in (icons / 'circuit').glob('*.svg')} - {
         'active_static', 'active_2_static', 'active_3_static', 'active_4_static', 'active_5_static',
@@ -89,7 +76,7 @@ def test_both_sets_render_the_workbench_icons_without_raster_fallback(qapp, tmp_
     active = names - {'floppy', 'calibrate_', 'iso_'}
     assert {path.stem for path in (icons / 'classic').glob('*.svg')} == active
     for style, expected in (('circuit', names), ('classic', active)):
-        resolver = IconThemeResolver(icons, tmp_path, tmp_path, icon_set=style)
+        resolver = IconThemeResolver(icons, icon_set=style)
         for name in sorted(expected):
             image = resolver.icon(name).pixmap(32, 32).toImage()
             assert not image.isNull(), (style, name)

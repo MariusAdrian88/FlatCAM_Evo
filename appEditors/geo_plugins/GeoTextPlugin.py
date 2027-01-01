@@ -1,5 +1,6 @@
 
 from PyQt6 import QtWidgets, QtGui
+from appCommon.IconTheme import app_icon
 from appTool import AppTool, AppToolEditor
 from appGUI.GUIElements import VerticalScrollArea, FCLabel, FCButton, FCFrame, GLay, FCTextAreaRich, FCComboBox, FCDoubleSpinner
 from appParsers.ParseFont import ParseFont
@@ -301,18 +302,12 @@ class TextEditorUI:
 
         self.font_bold_tb = QtWidgets.QToolButton()
         self.font_bold_tb.setCheckable(True)
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('bold', 32) if callable(get_icon) else None
-        self.font_bold_tb.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/bold32.png'))
+        self.font_bold_tb.setIcon(app_icon(self.app, 'bold', 32))
         hlay.addWidget(self.font_bold_tb)
 
         self.font_italic_tb = QtWidgets.QToolButton()
         self.font_italic_tb.setCheckable(True)
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('italic', 32) if callable(get_icon) else None
-        self.font_italic_tb.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/italic32.png'))
+        self.font_italic_tb.setIcon(app_icon(self.app, 'italic', 32))
         hlay.addWidget(self.font_italic_tb)
 
         param_grid.addWidget(FCLabel('%s:' % _("Size")), 2, 0)

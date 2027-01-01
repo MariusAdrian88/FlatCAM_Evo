@@ -1,5 +1,6 @@
 
 from PyQt6 import QtGui, QtWidgets
+from appCommon.IconTheme import app_icon
 from appTool import AppToolEditor
 from appGUI.GUIElements import VerticalScrollArea, FCLabel, FCButton, GLay, FCFrame, NumericalEvalEntry, \
     FCDoubleSpinner, RadioSet, FCSpinner
@@ -382,10 +383,7 @@ class ExcSlotArrayEditorUI:
         # Buttons
         # #############################################################################################################
         self.add_btn = FCButton(_("Add"))
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('plus', 16) if callable(get_icon) else None
-        self.add_btn.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+        self.add_btn.setIcon(app_icon(self.app, 'plus', 16))
         self.layout.addWidget(self.add_btn)
 
         GLay.set_common_column_size([

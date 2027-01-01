@@ -17,7 +17,7 @@ from PyQt6 import QtCore, sip
 from appCommon import MachineSafety
 from camlib import app_option
 from appGUI.GUIElements import FCMessageBox
-from appGUI.icon_fallback import icon_or_legacy
+from appCommon.IconTheme import app_icon
 from appGUI.VisPyVisuals import stop_deferred_updates
 from appCommon.Headless import HeadlessExit
 from appCommon.Logging import stop_pool_logging
@@ -388,7 +388,7 @@ class AppLifecycle(QtCore.QObject):
             msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
             msgbox.setText('<b>%s</b>' % title)
             msgbox.setInformativeText(txt)
-            msgbox.setIconPixmap(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png').pixmap(64, 64))
+            msgbox.setIconPixmap(app_icon(self.app, 'save_as', 64).pixmap(64, 64))
 
             bt_yes = msgbox.addButton(_('Yes'), QtWidgets.QMessageBox.ButtonRole.YesRole)
             bt_no = msgbox.addButton(_('No'), QtWidgets.QMessageBox.ButtonRole.NoRole)

@@ -26,7 +26,7 @@ from appObjects.GerberObject import GerberObject
 from appObjects.ObjectDispatch import dispatch_attr
 from appObjects.ProjectContext import unique_name
 from appObjects.ScriptObject import ScriptObject
-from appGUI.icon_fallback import icon_or_legacy
+from appCommon.IconTheme import app_icon
 
 import sys
 import json
@@ -483,13 +483,13 @@ class ObjectCollection(QtCore.QAbstractItemModel):
         "document": DocumentObject
     }
 
-    icon_files = {
-        "gerber": "assets/resources/gerber16_project.png",
-        "excellon": "assets/resources/excellon16_project.png",
-        "cncjob": "assets/resources/cnc16_project.png",
-        "geometry": "assets/resources/geometry16_project.png",
-        "script": "assets/resources/script16_project.png",
-        "document": "assets/resources/notes16_project.png"
+    icon_names = {
+        "gerber": "gerber16_project",
+        "excellon": "excellon16_project",
+        "cncjob": "cnc16_project",
+        "geometry": "geometry16_project",
+        "script": "script16_project",
+        "document": "notes16_project"
     }
 
     # the color of the PNG of each category: the eye of its object rows has it. Excellon is burgundy, as its
@@ -525,10 +525,8 @@ class ObjectCollection(QtCore.QAbstractItemModel):
 
         # ## Icons for the list view
         self.icons = {}
-        for kind, legacy_path in ObjectCollection.icon_files.items():
-            legacy_name = legacy_path.rsplit('/', 1)[-1]
-            self.icons[kind] = icon_or_legacy(
-                self.app, legacy_name.rsplit('.', 1)[0], 16, '/' + legacy_name).pixmap(16, 16)
+        for kind, name in ObjectCollection.icon_names.items():
+            self.icons[kind] = app_icon(self.app, name, 16).pixmap(16, 16)
 
         # the eyes of the object rows: {kind: (open eye, barred eye)}
         self.eye_icons = {kind: (self.make_eye_icon(color, False), self.make_eye_icon(color, True))
@@ -671,18 +669,12 @@ class ObjectCollection(QtCore.QAbstractItemModel):
         """
         app_obj = self.app.app_obj
         f_handlers = self.app.f_handlers
-        get_icon = getattr(self.app, 'get_icon', None)
-
-        def new_icon(name, size, legacy):
-            icon = get_icon(name, size) if callable(get_icon) else None
-            return icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + legacy)
-
         return {
-            'gerber': (new_icon('new_file_grb', 16, '/new_file_grb16.png'), app_obj.new_gerber_object),
-            'excellon': (new_icon('new_file_exc', 16, '/new_file_exc16.png'), app_obj.new_excellon_object),
-            'geometry': (new_icon('new_file_geo', 16, '/new_file_geo16.png'), app_obj.new_geometry_object),
-            'script': (new_icon('script_new', 16, '/script_new16.png'), f_handlers.on_file_new_script),
-            'document': (new_icon('notes16_1', 16, '/notes16_1.png'), app_obj.new_document_object),
+            'gerber': (app_icon(self.app, 'new_file_grb', 16), app_obj.new_gerber_object),
+            'excellon': (app_icon(self.app, 'new_file_exc', 16), app_obj.new_excellon_object),
+            'geometry': (app_icon(self.app, 'new_file_geo', 16), app_obj.new_geometry_object),
+            'script': (app_icon(self.app, 'script_new', 16), f_handlers.on_file_new_script),
+            'document': (app_icon(self.app, 'notes16_1', 16), app_obj.new_document_object),
         }
 
     def on_category_menu_request(self, kind, pos):
@@ -787,10 +779,8 @@ class ObjectCollection(QtCore.QAbstractItemModel):
                         single.build_ui()
                     single.handle_run_code()
 
-                get_icon = getattr(self.app, 'get_icon', None)
-                _ic = get_icon('run', 64) if callable(get_icon) else None
                 run_action = QtGui.QAction(
-                    _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/run64.png'),
+                    app_icon(self.app, 'run', 64),
                     _('Run'), ui.menuproject)
                 run_action.triggered.connect(run_script)
                 ui.menuproject.insertAction(ui.menuprojectexport.menuAction(), run_action)

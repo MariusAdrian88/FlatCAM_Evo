@@ -2,7 +2,7 @@
 from PyQt6 import QtGui, QtCore, QtWidgets
 from appGUI.GUIElements import FCEntry, FCButton, FCDoubleSpinner, FCComboBox, FCCheckBox, FCSpinner, \
     FCTree, RadioSet, FCFileSaveDialog, FCLabel, FCComboBox2, FCMessageBox, GLay, FCChoiceComboBox
-from appGUI.icon_fallback import icon_or_legacy
+from appCommon.IconTheme import app_icon
 from camlib import app_option, to_dict
 from appCommon.SafeEval import safe_eval
 from appCommon.atc import atc_number, cutter
@@ -2028,10 +2028,7 @@ class ToolsDB2UI:
         self.buttons_frame.show()
 
         self.add_entry_btn = FCButton(_("Add"))
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('plus', 16) if callable(get_icon) else None
-        self.add_entry_btn.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+        self.add_entry_btn.setIcon(app_icon(self.app, 'plus', 16))
         self.add_entry_btn.setToolTip(
             _("Add a new tool in the Tools Database.\n"
               "It will be used in the Geometry UI.\n"
@@ -2040,9 +2037,7 @@ class ToolsDB2UI:
         self.buttons_box.addWidget(self.add_entry_btn)
 
         self.copy_entry_btn = FCButton(_("Duplicate"))
-        _ic = get_icon('copy', 16) if callable(get_icon) else None
-        self.copy_entry_btn.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/copy16.png'))
+        self.copy_entry_btn.setIcon(app_icon(self.app, 'copy', 16))
         self.buttons_box.addWidget(self.copy_entry_btn)
 
         # add_fct_entry_btn = FCButton(_("Add Paint/NCC Tool in DB"))
@@ -2054,30 +2049,28 @@ class ToolsDB2UI:
         # self.buttons_box.addWidget(add_fct_entry_btn)
 
         self.remove_entry_btn = FCButton(_("Delete"))
-        _ic = get_icon('trash', 16) if callable(get_icon) else None
-        self.remove_entry_btn.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/trash16.png'))
+        self.remove_entry_btn.setIcon(app_icon(self.app, 'trash', 16))
         self.remove_entry_btn.setToolTip(
             _("Remove a selection of tools in the Tools Database.")
         )
         self.buttons_box.addWidget(self.remove_entry_btn)
 
         self.export_db_btn = FCButton(_("Export"))
-        self.export_db_btn.setIcon(icon_or_legacy(self.app, 'export', 26, '/export.png'))
+        self.export_db_btn.setIcon(app_icon(self.app, 'export', 26))
         self.export_db_btn.setToolTip(
             _("Save the Tools Database to a custom text file.")
         )
         self.buttons_box.addWidget(self.export_db_btn)
 
         self.import_db_btn = FCButton(_("Import"))
-        self.import_db_btn.setIcon(icon_or_legacy(self.app, 'import', 26, '/import.png'))
+        self.import_db_btn.setIcon(app_icon(self.app, 'import', 26))
         self.import_db_btn.setToolTip(
             _("Load the Tools Database information's from a custom text file.")
         )
         self.buttons_box.addWidget(self.import_db_btn)
 
         self.save_db_btn = FCButton(_("Save"))
-        self.save_db_btn.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
+        self.save_db_btn.setIcon(app_icon(self.app, 'save_as', 64))
         self.save_db_btn.setToolTip(
             _("Save the Tools Database information's.")
         )
@@ -2754,11 +2747,7 @@ class ToolsDB2(QtWidgets.QWidget):
     def on_menu_request(self, pos):
 
         menu = QtWidgets.QMenu()
-        get_icon = getattr(self.app, 'get_icon', None)
-
-        _desc_sort = get_icon('desc_sort', 32) if callable(get_icon) else None
-        _desc_sort = _desc_sort if isinstance(_desc_sort, QtGui.QIcon) else QtGui.QIcon(
-            self.app.resource_location + '/desc_sort32.png')
+        _desc_sort = app_icon(self.app, 'desc_sort', 32)
 
         sort_by_id = menu.addAction(_desc_sort, _("Sort by Target"))
         sort_by_id.triggered.connect(self.on_sort_target)
@@ -2772,27 +2761,24 @@ class ToolsDB2(QtWidgets.QWidget):
 
         menu.addSeparator()
 
-        _ic = get_icon('plus', 16) if callable(get_icon) else None
         add_tool = menu.addAction(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus16.png'),
+            app_icon(self.app, 'plus', 16),
             _("Add to DB"))
         add_tool.triggered.connect(self.on_tool_add)
 
-        _ic = get_icon('copy', 16) if callable(get_icon) else None
         copy_tool = menu.addAction(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/copy16.png'),
+            app_icon(self.app, 'copy', 16),
             _("Copy from DB"))
         copy_tool.triggered.connect(self.on_tool_copy)
 
-        _ic = get_icon('delete', 32) if callable(get_icon) else None
         delete_tool = menu.addAction(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/delete32.png'),
+            app_icon(self.app, 'delete', 32),
             _("Delete from DB"))
         delete_tool.triggered.connect(self.on_tool_delete)
 
         menu.addSeparator()
 
-        save_changes = menu.addAction(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'), _("Save changes"))
+        save_changes = menu.addAction(app_icon(self.app, 'save_as', 64), _("Save changes"))
         save_changes.triggered.connect(self.on_save_changes)
 
         replace_library = menu.addAction(_("Replace library from file…"))
@@ -3568,7 +3554,7 @@ class ToolsDB2(QtWidgets.QWidget):
         msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
         msgbox.setText('<b>%s</b>' % title)
         msgbox.setInformativeText(_("One or more Tools are edited.\nDo you want to save?"))
-        msgbox.setIconPixmap(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png').pixmap(64, 64))
+        msgbox.setIconPixmap(app_icon(self.app, 'save_as', 64).pixmap(64, 64))
 
         bt_yes = msgbox.addButton(_('Yes'), QtWidgets.QMessageBox.ButtonRole.YesRole)
         bt_no = msgbox.addButton(_('No'), QtWidgets.QMessageBox.ButtonRole.NoRole)
@@ -3924,13 +3910,6 @@ class ToolsDB2(QtWidgets.QWidget):
 #
 #         self.build_db_ui()
 #
-#         self.table_widget.setupContextMenu()
-#         self.table_widget.addContextMenu(
-#             _("Add to DB"), self.on_tool_add, icon=QtGui.QIcon(self.app.resource_location + "/plus16.png"))
-#         self.table_widget.addContextMenu(
-#             _("Copy from DB"), self.on_tool_copy, icon=QtGui.QIcon(self.app.resource_location + "/copy16.png"))
-#         self.table_widget.addContextMenu(
-#             _("Delete from DB"), self.on_tool_delete, icon=QtGui.QIcon(self.app.resource_location + "/delete32.png"))
 #
 #     def build_db_ui(self):
 #         self.ui_disconnect()

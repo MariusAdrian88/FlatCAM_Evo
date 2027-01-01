@@ -1,5 +1,6 @@
 """One PDF document and its navigation controls, owned by a plot-area tab."""
 
+from appCommon.IconTheme import app_icon
 from PyQt6 import QtCore, QtGui, QtWidgets, QtPdf, QtPdfWidgets
 
 import gettext
@@ -155,7 +156,7 @@ class PDFView(QtPdfWidgets.QPdfView):
 class PDFViewerUI(QtWidgets.QWidget):
     content_changed = QtCore.pyqtSignal()
 
-    def __init__(self, data, display_name, owner=None, resource_location='assets/resources'):
+    def __init__(self, data, display_name, owner=None, app=None):
         super().__init__(None)
         self.setObjectName('pdf_viewer_tab')
         self.owner = owner
@@ -208,11 +209,11 @@ class PDFViewerUI(QtWidgets.QWidget):
         controls.addStretch()
         self.preview_button = QtWidgets.QPushButton(_('Print Preview'), self)
         self.print_button = QtWidgets.QPushButton(_('Print'), self)
-        for button, icon in ((self.fit_page, 'pdf_fit_page64.png'),
-                             (self.fit_width, 'pdf_fit_width64.png'),
-                             (self.preview_button, 'pdf_print_preview64.png'),
-                             (self.print_button, 'pdf_print64.png')):
-            button.setIcon(QtGui.QIcon(resource_location + '/' + icon))
+        for button, icon in ((self.fit_page, 'pdf_fit_page'),
+                             (self.fit_width, 'pdf_fit_width'),
+                             (self.preview_button, 'pdf_print_preview'),
+                             (self.print_button, 'pdf_print')):
+            button.setIcon(app_icon(app, icon, 64))
         controls.addWidget(self.preview_button)
         controls.addWidget(self.print_button)
         self.view = PDFView(self)

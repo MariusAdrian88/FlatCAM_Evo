@@ -1,4 +1,5 @@
 
+from appCommon.IconTheme import app_icon
 from PyQt6 import QtWidgets, QtCore, QtGui      # noqa
 
 from appGUI.GUIElements import (
@@ -19,7 +20,6 @@ import logging
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -153,7 +153,7 @@ class NccUI:
         # Find Optimal Tooldia
         self.find_optimal_button = QtWidgets.QToolButton()
         self.find_optimal_button.setText(_('Optimal'))
-        self.find_optimal_button.setIcon(icon_or_legacy(self.app, 'open_excellon', 32, '/open_excellon32.png'))
+        self.find_optimal_button.setIcon(app_icon(self.app, 'open_excellon', 32))
         self.find_optimal_button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.find_optimal_button.setToolTip(
             _("Find a tool diameter that is guaranteed\n"
@@ -248,7 +248,7 @@ class NccUI:
         # Apply All Parameters Button
         # #############################################################################################################
         self.apply_param_to_all = FCButton(_("Apply parameters to all tools"))
-        self.apply_param_to_all.setIcon(icon_or_legacy(self.app, 'param_all', 32, '/param_all32.png'))
+        self.apply_param_to_all.setIcon(app_icon(self.app, 'param_all', 32))
         self.apply_param_to_all.setToolTip(
             _("The parameters in the current form will be applied\n"
               "on all the tools from the Tool Table.")
@@ -335,7 +335,7 @@ class NccUI:
         # #############################################################################################################
         # Generate NCC Geometry Button
         self.generate_button = FCButton(_('Generate Geometry'), bold=True)
-        self.generate_button.setIcon(icon_or_legacy(self.app, 'geometry', 32, '/geometry32.png'))
+        self.generate_button.setIcon(app_icon(self.app, 'geometry', 32))
         self.generate_button.setToolTip(
             _("Create the Geometry Object\n"
               "for non-copper routing.")
@@ -346,7 +346,7 @@ class NccUI:
 
         # ## Reset Tool
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
+        self.reset_button.setIcon(app_icon(self.app, 'reset', 32))
         self.reset_button.setToolTip(
             _("Will reset the tool parameters.")
         )

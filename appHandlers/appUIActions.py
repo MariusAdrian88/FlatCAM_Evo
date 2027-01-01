@@ -22,7 +22,7 @@ from appGUI.GUIElements import (
     FCInputSpinner,
     VerticalScrollArea,
 )
-from appGUI.icon_fallback import icon_or_legacy
+from appCommon.IconTheme import app_icon
 from Bookmark import BookmarkManager
 from appDatabase import ToolsDB2
 from appCommon.Logging import flush_logging
@@ -337,9 +337,7 @@ class AppUIActions(QtCore.QObject):
                 self.resize(750, 375)
 
                 logo = FCLabel()
-                get_icon = getattr(self.app, 'get_icon', None)
-                icon = get_icon('contribute', 256) if callable(get_icon) else None
-                icon = icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/contribute256.png')
+                icon = app_icon(self.app, 'contribute', 256)
                 logo.setPixmap(icon.pixmap(256, 256))
 
                 content = FCLabel(
@@ -499,9 +497,7 @@ class AppUIActions(QtCore.QObject):
             title, weblink = bookmark
             act = QtGui.QAction(parent=self.ui.menuhelp_bookmarks)
             act.setText(title)
-            get_icon = getattr(self.app, 'get_icon', None)
-            _ic = get_icon('link', 16) if callable(get_icon) else None
-            act.setIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/link16.png'))
+            act.setIcon(app_icon(self.app, 'link', 16))
 
             if title == _('Backup Site') and weblink == "":
                 act.triggered.connect(self.on_backup_site)
@@ -561,10 +557,7 @@ class AppUIActions(QtCore.QObject):
         msgbox.setText('<b>%s</b>\n\n' % title)
         msgbox.setInformativeText(txt)
 
-        get_icon = getattr(self.app, 'get_icon', None)
-        _globe = get_icon('globe', 16) if callable(get_icon) else None
-        _globe = _globe if isinstance(_globe, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/globe16.png')
-        msgbox.setIconPixmap(_globe.pixmap(16, 16))
+        msgbox.setIconPixmap(app_icon(self.app, 'globe', 16).pixmap(16, 16))
 
         bt_yes = msgbox.addButton(_('Close'), QtWidgets.QMessageBox.ButtonRole.YesRole)
 
@@ -673,9 +666,7 @@ class AppUIActions(QtCore.QObject):
                     tool_add_popup = FCInputSpinner(title='%s...' % _("New Tool"),
                                                     text='%s:' % _('Enter a Tool Diameter'),
                                                     min=0.0000, max=100.0000, decimals=self.app.decimals, step=0.1)
-                    get_icon = getattr(self.app, 'get_icon', None)
-                    _ic = get_icon('letter_t_', 32) if callable(get_icon) else None
-                    tool_add_popup.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/letter_t_32.png'))
+                    tool_add_popup.setWindowIcon(app_icon(self.app, 'letter_t_', 32))
                     tool_add_popup.wdg.selectAll()
 
                     val, ok = tool_add_popup.get_value()
@@ -699,7 +690,7 @@ class AppUIActions(QtCore.QObject):
                     msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
                     msgbox.setText('<b>%s</b>' % title)
                     msgbox.setInformativeText(txt)
-                    msgbox.setIconPixmap(icon_or_legacy(self.app, 'warning', 48, '/warning.png').pixmap(48, 48))
+                    msgbox.setIconPixmap(app_icon(self.app, 'warning', 48).pixmap(48, 48))
 
                     bt_ok = msgbox.addButton(_('Ok'), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
 
@@ -1273,26 +1264,23 @@ class AppUIActions(QtCore.QObject):
             str(units), factory_grid_context_menu.get(str(units), [])
         ))
 
-        grid_toggle = self.ui.cmenu_gridmenu.addAction(icon_or_legacy(self.app, 'grid32_menu', 32, '/grid32_menu.png'),
+        grid_toggle = self.ui.cmenu_gridmenu.addAction(app_icon(self.app, 'grid32_menu', 32),
                                                        _("Grid On/Off"))
         grid_toggle.setCheckable(True)
         grid_toggle.setChecked(True) if self.grid_status() else grid_toggle.setChecked(False)
 
         self.ui.cmenu_gridmenu.addSeparator()
         for grid in sorted_list:
-            action = self.ui.cmenu_gridmenu.addAction(icon_or_legacy(self.app, 'grid32_menu', 32, '/grid32_menu.png'),
+            action = self.ui.cmenu_gridmenu.addAction(app_icon(self.app, 'grid32_menu', 32),
                                                       "%s" % str(grid))
             action.triggered.connect(self.set_grid)
 
         self.ui.cmenu_gridmenu.addSeparator()
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('plus', 32) if callable(get_icon) else None
         grid_add = self.ui.cmenu_gridmenu.addAction(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus32.png'),
+            app_icon(self.app, 'plus', 32),
             _("Add"))
-        _ic = get_icon('delete', 32) if callable(get_icon) else None
         grid_delete = self.ui.cmenu_gridmenu.addAction(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/delete32.png'),
+            app_icon(self.app, 'delete', 32),
             _("Delete"))
         grid_add.triggered.connect(self.on_grid_add)
         grid_delete.triggered.connect(self.on_grid_delete)
@@ -1313,9 +1301,7 @@ class AppUIActions(QtCore.QObject):
                                               text=_('Enter a Grid Value:'),
                                               min=0.0000, max=99.9999, decimals=self.app.decimals,
                                               parent=self.ui)
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('plus', 32) if callable(get_icon) else None
-        grid_add_popup.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus32.png'))
+        grid_add_popup.setWindowIcon(app_icon(self.app, 'plus', 32))
 
         val, ok = grid_add_popup.get_value()
         if ok:
@@ -1345,9 +1331,7 @@ class AppUIActions(QtCore.QObject):
                                               text='Enter a Grid Value:',
                                               min=0.0000, max=99.9999, decimals=self.app.decimals,
                                               parent=self.ui)
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('delete', 32) if callable(get_icon) else None
-        grid_del_popup.setWindowIcon(_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/delete32.png'))
+        grid_del_popup.setWindowIcon(app_icon(self.app, 'delete', 32))
 
         val, ok = grid_del_popup.get_value()
         if ok:

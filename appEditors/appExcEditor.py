@@ -5,6 +5,7 @@
 # MIT Licence                                              #
 # ##########################################################
 
+from appCommon.IconTheme import app_icon
 from appCommon.Common import invert_hex_color
 from appHandlers.appHistory import history_of
 from camlib import distance, arc, translate_geometry, object_circle_steps, circle_quad_segs
@@ -27,7 +28,6 @@ from appEditors.exc_plugins.ExcProperties import (diagnose_features, feature_pro
 
 from appGUI.GUIElements import FCEntry, FCTable, FCDoubleSpinner, FCButton, FCLabel, FCFrame, GLay, \
     show_selected_rows
-from appGUI.icon_fallback import icon_or_legacy
 from appEditors.appGeoEditor import (FCShapeTool, DrawTool, DrawToolShape, DrawToolUtilityShape, AppGeoEditor,
                                      PICK_TOLERANCE_PX, CLICK_DRAG_THRESHOLD_PX)
 from appEditors.appGerberEditor import edit_copy_name, get_finite_bounds
@@ -314,7 +314,7 @@ class DrillAdd(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_drill', 49, '/aero_drill.png').pixmap(49, 56))
+        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero_drill', 49).pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         # #############################################################################################################
@@ -573,7 +573,7 @@ class DrillArray(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_drill_array', 49, '/aero_drill_array.png').pixmap(49, 56))
+        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero_drill_array', 49).pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         # #############################################################################################################
@@ -1000,7 +1000,7 @@ class SlotAdd(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_slot', 49, '/aero_slot.png').pixmap(49, 56))
+        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero_slot', 49).pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.radius = float(self.selected_dia / 2.0)
@@ -1384,7 +1384,7 @@ class SlotArray(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_array', 49, '/aero_array.png').pixmap(49, 56))
+        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero_array', 49).pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         # #############################################################################################################
@@ -3322,22 +3322,14 @@ class AppExcEditor(QtCore.QObject):
         self.remove_editor_actions()
         self.undo_action = self.app.ui.exc_editor_menu.addAction(_('Undo'), self.undo)
         self.redo_action = self.app.ui.exc_editor_menu.addAction(_('Redo'), self.redo)
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('undo', 64) if callable(get_icon) else None
-        self.undo_action.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/undo64.png'))
-        _ic = get_icon('redo', 64) if callable(get_icon) else None
-        self.redo_action.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/redo64.png'))
+        self.undo_action.setIcon(app_icon(self.app, 'undo', 64))
+        self.redo_action.setIcon(app_icon(self.app, 'redo', 64))
         self.undo_action.setProperty(EDITOR_ACTION_PROPERTY, True)
         self.redo_action.setProperty(EDITOR_ACTION_PROPERTY, True)
         self.app.ui.exc_edit_toolbar.addAction(self.undo_action)
         self.app.ui.exc_edit_toolbar.addAction(self.redo_action)
         self.slot_endpoint_action = self.app.ui.exc_editor_menu.addAction(_('Edit slot endpoints'))
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('move', 32) if callable(get_icon) else None
-        self.slot_endpoint_action.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/move32.png'))
+        self.slot_endpoint_action.setIcon(app_icon(self.app, 'move', 32))
         self.slot_endpoint_action.setProperty(EDITOR_ACTION_PROPERTY, True)
         self.app.ui.exc_edit_toolbar.addAction(self.slot_endpoint_action)
         self.ui.slot_endpoint_drag.clicked.connect(lambda: self.select_tool('slot_endpoint'))
@@ -3349,10 +3341,7 @@ class AppExcEditor(QtCore.QObject):
                             ('offset', _('Offset selected features'))):
             action =self.app.ui.exc_editor_menu.addAction(label)
             action.setToolTip(self.ui.transform_buttons[kind].toolTip())
-            get_icon = getattr(self.app, 'get_icon', None)
-            _ic = get_icon('move', 32) if callable(get_icon) else None
-            action.setIcon(
-                _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/move32.png'))
+            action.setIcon(app_icon(self.app, 'move', 32))
             action.setProperty(EDITOR_ACTION_PROPERTY, True)
             action.triggered.connect(lambda checked=False, operation=kind: self.on_transform_features(operation))
             self.app.ui.exc_edit_toolbar.addAction(action)
@@ -3392,14 +3381,9 @@ class AppExcEditor(QtCore.QObject):
         # ############################### TOOLS TABLE context menu ####################################################
         # #############################################################################################################
         self.ui.tools_table_exc.setupContextMenu()
-        # self.ui.tools_table_exc.addContextMenu(
-        #     _("Add"), self.on_aperture_add,
-        #     icon=QtGui.QIcon(self.app.resource_location + "/plus16.png"))
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('trash', 16) if callable(get_icon) else None
         self.ui.tools_table_exc.addContextMenu(
             _("Delete"), lambda: self.on_tool_delete(),
-            icon=_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + "/trash16.png"))
+            icon=app_icon(self.app, 'trash', 16))
 
         self.app.log.debug("Initialization of the Excellon Editor is finished ...")
 
@@ -5977,10 +5961,7 @@ class AppExcEditorUI:
         self.ui_vertical_lay.addWidget(separator_line)
 
         self.convert_slots_btn = FCButton('%s' % _("Convert Slots"))
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('convert', 32) if callable(get_icon) else None
-        self.convert_slots_btn.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/convert32.png'))
+        self.convert_slots_btn.setIcon(app_icon(self.app, 'convert', 32))
 
         self.convert_slots_btn.setToolTip(
             _("Convert the slots in the selected tools to drills.")
@@ -6023,10 +6004,7 @@ class AppExcEditorUI:
 
         # Tool Diameter Button
         self.addtool_btn = FCButton(_('Add'))
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('plus', 16) if callable(get_icon) else None
-        self.addtool_btn.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+        self.addtool_btn.setIcon(app_icon(self.app, 'plus', 16))
         self.addtool_btn.setToolTip(
             _("Add a new tool to the tool list\n"
               "with the diameter specified above.")
@@ -6034,10 +6012,7 @@ class AppExcEditorUI:
 
         # Delete Tool
         self.deltool_btn = FCButton(_('Delete Tool'))
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('trash', 32) if callable(get_icon) else None
-        self.deltool_btn.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/trash32.png'))
+        self.deltool_btn.setIcon(app_icon(self.app, 'trash', 32))
         self.deltool_btn.setToolTip(
             _("Delete a tool in the tool list\n"
               "by selecting a row in the tool table.")
@@ -6117,10 +6092,7 @@ class AppExcEditorUI:
 
         feature_buttons = QtWidgets.QHBoxLayout()
         self.feature_apply = QtWidgets.QToolButton()
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('recycle', 16) if callable(get_icon) else None
-        self.feature_apply.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/recycle16.png'))
+        self.feature_apply.setIcon(app_icon(self.app, 'recycle', 16))
         self.feature_apply.setToolTip(_('Refresh'))
         self.feature_select = FCButton(_('Select matches'))
         self.feature_delete = FCButton(_('Delete matches'))
@@ -6246,10 +6218,7 @@ class AppExcEditorUI:
         self.slot_endpoint_apply.setToolTip(
             _('Apply loaded slot centerline endpoints.'))
         self.slot_endpoint_drag = FCButton(_('Drag endpoint'))
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('move', 32) if callable(get_icon) else None
-        self.slot_endpoint_drag.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/move32.png'))
+        self.slot_endpoint_drag.setIcon(app_icon(self.app, 'move', 32))
         self.slot_endpoint_drag.setToolTip(
             _('Drag a selected slot centerline endpoint. Width and opposite endpoint stay fixed.'))
         for button in (self.slot_endpoint_load, self.slot_endpoint_apply, self.slot_endpoint_drag):
@@ -6297,10 +6266,7 @@ class AppExcEditorUI:
 
         # Editor
         self.exit_editor_button = FCButton(_('Exit Editor'), bold=True)
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('power', 16) if callable(get_icon) else None
-        self.exit_editor_button.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/power16.png'))
+        self.exit_editor_button.setIcon(app_icon(self.app, 'power', 16))
         self.exit_editor_button.setToolTip(
             _("Exit from Editor.")
         )

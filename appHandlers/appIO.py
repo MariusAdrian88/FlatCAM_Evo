@@ -5,6 +5,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtCore import Qt
 
 from appGUI.GUIElements import FCFileSaveDialog, FCMessageBox, add_case_variants, ext_patterns
+from appCommon.IconTheme import app_icon
 from appCommon.RegisterFileKeywords import Extensions
 from appObjects.ProjectContext import same_path
 from camlib import app_option, dict2obj, ParseError, geometry_wkt_cache, project_json_default, deepcopy_keep_geometry
@@ -1433,7 +1434,7 @@ class appIO(QtCore.QObject):
             msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
 
             msgbox.setInformativeText(msg)
-            msgbox.setIconPixmap(QtGui.QPixmap(self.app.resource_location + '/waning.png'))
+            msgbox.setIconPixmap(app_icon(self.app, 'warning', 48).pixmap(48, 48))
 
             bt_ok = msgbox.addButton(_('Ok'), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
             msgbox.setDefaultButton(bt_ok)
@@ -1509,7 +1510,7 @@ class appIO(QtCore.QObject):
             msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
 
             msgbox.setInformativeText(msg)
-            msgbox.setIconPixmap(QtGui.QPixmap(self.app.resource_location + '/waning.png'))
+            msgbox.setIconPixmap(app_icon(self.app, 'warning', 48).pixmap(48, 48))
 
             bt_ok = msgbox.addButton(_('Ok'), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
             msgbox.setDefaultButton(bt_ok)
@@ -1846,7 +1847,7 @@ class appIO(QtCore.QObject):
             msgbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app128.png'))
 
             msgbox.setInformativeText(msg)
-            msgbox.setIconPixmap(QtGui.QPixmap(self.app.resource_location + '/waning.png'))
+            msgbox.setIconPixmap(app_icon(self.app, 'warning', 48).pixmap(48, 48))
 
             msgbox.setIcon(QtWidgets.QMessageBox.Icon.Warning)
 

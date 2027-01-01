@@ -11,8 +11,8 @@ attributes of the section forms of MainGUI (``ui.general_pref_form.general_app_g
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtCore import Qt, QSettings
-from appGUI.icon_fallback import icon_or_legacy
 
+from appCommon.IconTheme import app_icon
 from appGUI.GUIElements import FCMessageBox
 
 import gettext
@@ -363,9 +363,7 @@ class PreferencesWindow(QtWidgets.QWidget):
 
         self.setObjectName('preferences_window')
         self.setWindowTitle(_("Preferences"))
-        get_icon = getattr(app, 'get_icon', None)
-        icon = get_icon('settings', 18) if callable(get_icon) else None
-        self.setWindowIcon(icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(app.resource_location + '/settings18.png'))
+        self.setWindowIcon(app_icon(app, 'settings', 18))
         self.setMinimumSize(640, 420)
 
         layout = QtWidgets.QVBoxLayout(self)
@@ -517,19 +515,19 @@ class PreferencesWindow(QtWidgets.QWidget):
         self.more_menu.addAction(self.ui.menufileexportpref)
         self.more_menu.addSeparator()
 
-        self.open_folder_action = self.more_menu.addAction(icon_or_legacy(self.app, 'pref', 32, '/pref.png'), _("Open Pref Folder"))
+        self.open_folder_action = self.more_menu.addAction(app_icon(self.app, 'pref', 32), _("Open Pref Folder"))
         self.open_folder_action.setToolTip(_("Open the folder where FlatCAM save the preferences files."))
         self.open_folder_action.triggered.connect(self.ui.on_preferences_open_folder)
         self.more_menu.addSeparator()
 
         self.restore_defaults_action = self.more_menu.addAction(
-            icon_or_legacy(self.app, 'restore', 32, '/restore32.png'), _("Restore Defaults"))
+            app_icon(self.app, 'restore', 32), _("Restore Defaults"))
         self.restore_defaults_action.setToolTip(
             _("Restore the entire set of default values\n"
               "to the initial values loaded after first launch."))
         self.restore_defaults_action.triggered.connect(self.on_restore_defaults)
 
-        self.clear_gui_action = self.more_menu.addAction(icon_or_legacy(self.app, 'trash', 32, '/trash32.png'), _("Clear GUI Settings"))
+        self.clear_gui_action = self.more_menu.addAction(app_icon(self.app, 'trash', 32), _("Clear GUI Settings"))
         self.clear_gui_action.setToolTip(
             _("Clear the GUI settings for FlatCAM,\n"
               "such as: layout, gui state, style etc."))
@@ -544,11 +542,11 @@ class PreferencesWindow(QtWidgets.QWidget):
         self.cancel_button.setToolTip(_("Will not save the changes and will close the preferences window."))
         self.cancel_button.clicked.connect(self.manager.on_pref_close_button)
 
-        self.apply_button = QtWidgets.QPushButton(icon_or_legacy(self.app, 'apply', 32, '/apply32.png'), _("Apply"))
+        self.apply_button = QtWidgets.QPushButton(app_icon(self.app, 'apply', 32), _("Apply"))
         self.apply_button.setToolTip(_("Apply the current preferences without saving to a file."))
         self.apply_button.clicked.connect(lambda: self.manager.on_save_button(save_to_file=False))
 
-        self.save_button = QtWidgets.QPushButton(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'), _("Save"))
+        self.save_button = QtWidgets.QPushButton(app_icon(self.app, 'save_as', 64), _("Save"))
         self.save_button.setToolTip(
             _("Save the current settings in the 'current_defaults' file\n"
               "which is the file storing the working default preferences."))
@@ -881,9 +879,7 @@ class PreferencesWindow(QtWidgets.QWidget):
         while len(content.buttons) < len(rows):
             button = QtWidgets.QToolButton(content)
             button.setAutoRaise(True)
-            get_icon = getattr(self.app, 'get_icon', None)
-            icon = get_icon('undo', 64) if callable(get_icon) else None
-            button.setIcon(icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/undo64.png'))
+            button.setIcon(app_icon(self.app, 'undo', 64))
             button.setIconSize(QtCore.QSize(14, 14))
             button.setToolTip(_("Reset"))
             button.clicked.connect(lambda _checked=False, b=button: self.reset_key(b.property('option_key')))
@@ -970,9 +966,7 @@ class PreferencesWindow(QtWidgets.QWidget):
 
     def set_edited(self, edited):
         """Show on the Apply button that the form holds edits that are not applied."""
-        self.apply_button.setIcon(icon_or_legacy(
-            self.app, 'apply_red' if edited else 'apply', 32,
-            '/apply_red32.png' if edited else '/apply32.png'))
+        self.apply_button.setIcon(app_icon(self.app, 'apply_red' if edited else 'apply', 32))
 
     # ------------------------------------------------------------------------------------------------------------
     # open and close

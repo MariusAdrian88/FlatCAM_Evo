@@ -1,9 +1,9 @@
 
 from PyQt6 import QtWidgets, QtCore
 from PyQt6.QtCore import QSettings
-from appGUI.icon_fallback import icon_or_legacy
 from appCommon.IconTheme import icon_default_colors
 
+from appCommon.IconTheme import app_icon
 from appGUI.GUIElements import RadioSet, FCCheckBox, FCComboBox, FCSliderWithSpinner, FCColorEntry, FCLabel, \
     GLay, FCFrame, FCButton, FCSpinner, FCChoiceComboBox
 from appGUI.preferences.OptionsGroupUI import OptionsGroupUI
@@ -227,7 +227,7 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
         canvas_grid = GLay(v_spacing=5, h_spacing=3)
         canvas_frame.setLayout(canvas_grid)
 
-        color_icon = icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png')
+        color_icon = app_icon(self.app, 'set_colors', 64)
         self.canvas_color_light_entry = FCColorEntry(icon=color_icon)
         self.canvas_color_dark_entry = FCColorEntry(icon=color_icon)
         self.grid_major_color_light_entry = FCColorEntry(icon=color_icon)
@@ -271,7 +271,7 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
         self.sl_color_label.setToolTip(
             _("Set the line color for the 'left to right' selection box.")
         )
-        self.sl_color_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
+        self.sl_color_entry = FCColorEntry(icon=app_icon(self.app, 'set_colors', 64))
 
         grid1.addWidget(self.sl_color_label, 2, 0)
         grid1.addWidget(self.sl_color_entry, 2, 1)
@@ -283,7 +283,7 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
               "First 6 digits are the color and the last 2\n"
               "digits are for alpha (transparency) level.")
         )
-        self.sf_color_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
+        self.sf_color_entry = FCColorEntry(icon=app_icon(self.app, 'set_colors', 64))
 
         grid1.addWidget(self.sf_color_label, 4, 0)
         grid1.addWidget(self.sf_color_entry, 4, 1)
@@ -312,7 +312,7 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
         self.alt_sl_color_label.setToolTip(
             _("Set the line color for the 'right to left' selection box.")
         )
-        self.alt_sl_color_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
+        self.alt_sl_color_entry = FCColorEntry(icon=app_icon(self.app, 'set_colors', 64))
 
         grid1.addWidget(self.alt_sl_color_label, 12, 0)
         grid1.addWidget(self.alt_sl_color_entry, 12, 1)
@@ -325,7 +325,7 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
               "First 6 digits are the color and the last 2\n"
               "digits are for alpha (transparency) level.")
         )
-        self.alt_sf_color_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
+        self.alt_sf_color_entry = FCColorEntry(icon=app_icon(self.app, 'set_colors', 64))
 
         grid1.addWidget(self.alt_sf_color_label, 14, 0)
         grid1.addWidget(self.alt_sf_color_entry, 14, 1)
@@ -357,7 +357,7 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
         self.alt_sf_color_label.setToolTip(
             _("Set the color for the shape.")
         )
-        self.draw_color_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
+        self.draw_color_entry = FCColorEntry(icon=app_icon(self.app, 'set_colors', 64))
 
         grid1.addWidget(self.draw_color_label, 22, 0)
         grid1.addWidget(self.draw_color_entry, 22, 1)
@@ -367,7 +367,7 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
         self.sel_draw_color_label.setToolTip(
             _("Set the color of the shape when selected.")
         )
-        self.sel_draw_color_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
+        self.sel_draw_color_entry = FCColorEntry(icon=app_icon(self.app, 'set_colors', 64))
 
         grid1.addWidget(self.sel_draw_color_label, 24, 0)
         grid1.addWidget(self.sel_draw_color_entry, 24, 1)
@@ -391,7 +391,7 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
         self.proj_color_l_label.setToolTip(
             '%s %s' % (_("Set the color of the items in Project Tab Tree."), _("Light Theme."))
         )
-        self.proj_color_light_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
+        self.proj_color_light_entry = FCColorEntry(icon=app_icon(self.app, 'set_colors', 64))
 
         grid1.addWidget(self.proj_color_l_label, 30, 0)
         grid1.addWidget(self.proj_color_light_entry, 30, 1)
@@ -403,7 +403,7 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
                   "for the case when the items are disabled."),
                 _("Light Theme."))
         )
-        self.proj_color_dis_light_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
+        self.proj_color_dis_light_entry = FCColorEntry(icon=app_icon(self.app, 'set_colors', 64))
 
         grid1.addWidget(self.proj_color_dis_l_label, 32, 0)
         grid1.addWidget(self.proj_color_dis_light_entry, 32, 1)
@@ -422,7 +422,7 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
         self.proj_color_d_label.setToolTip(
             '%s %s' % (_("Set the color of the items in Project Tab Tree."), _("Dark Theme."))
         )
-        self.proj_color_dark_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
+        self.proj_color_dark_entry = FCColorEntry(icon=app_icon(self.app, 'set_colors', 64))
 
         grid1.addWidget(self.proj_color_d_label, 36, 0)
         grid1.addWidget(self.proj_color_dark_entry, 36, 1)
@@ -434,7 +434,7 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
                   "for the case when the items are disabled."),
                 _("Dark Theme."))
         )
-        self.proj_color_dis_dark_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
+        self.proj_color_dis_dark_entry = FCColorEntry(icon=app_icon(self.app, 'set_colors', 64))
 
         grid1.addWidget(self.proj_color_dis_d_label, 38, 0)
         grid1.addWidget(self.proj_color_dis_dark_entry, 38, 1)

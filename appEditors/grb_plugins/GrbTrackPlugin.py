@@ -1,5 +1,6 @@
 
 from PyQt6 import QtWidgets, QtGui
+from appCommon.IconTheme import app_icon
 from appTool import AppToolEditor
 from appGUI.GUIElements import VerticalScrollArea, FCLabel, FCButton, FCFrame, GLay, NumericalEvalEntry, \
     FCDoubleSpinner, FCCheckBox
@@ -192,10 +193,7 @@ class GrbTrackEditorUI:
         pro_grid.addWidget(self.project_line_entry, 0, 1)
 
         self.clear_btn = QtWidgets.QToolButton()
-        get_icon = getattr(self.ed_class.app, 'get_icon', None)
-        _ic = get_icon('trash', 32) if callable(get_icon) else None
-        self.clear_btn.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.ed_class.app.resource_location + '/trash32.png'))
+        self.clear_btn.setIcon(app_icon(self.ed_class.app, 'trash', 32))
         pro_grid.addWidget(self.clear_btn, 0, 2)
 
         # Parameters
@@ -213,10 +211,7 @@ class GrbTrackEditorUI:
         parameters_grid.addWidget(self.snap_to_pad_cb, 0, 0, 1, 2)
 
         self.add_btn = FCButton(_("Add"))
-        get_icon = getattr(self.ed_class.app, 'get_icon', None)
-        _ic = get_icon('plus', 32) if callable(get_icon) else None
-        self.add_btn.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.ed_class.app.resource_location + '/plus32.png'))
+        self.add_btn.setIcon(app_icon(self.ed_class.app, 'plus', 32))
         self.editor_vbox.addWidget(self.add_btn)
 
         GLay.set_common_column_size([dia_grid, pos_grid, pro_grid], 0)

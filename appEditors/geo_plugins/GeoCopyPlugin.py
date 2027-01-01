@@ -1,5 +1,6 @@
 
 from PyQt6 import QtWidgets, QtGui
+from appCommon.IconTheme import app_icon
 from appTool import AppToolEditor
 from appGUI.GUIElements import VerticalScrollArea, GLay, FCLabel, FCButton, FCFrame, NumericalEvalEntry, RadioSet, \
     FCSpinner, FCDoubleSpinner
@@ -439,10 +440,7 @@ class CopyEditorUI:
 
         # Buttons
         self.add_button = FCButton(_("Add"))
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('plus', 16) if callable(get_icon) else None
-        self.add_button.setIcon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+        self.add_button.setIcon(app_icon(self.app, 'plus', 16))
         self.layout.addWidget(self.add_button)
 
         GLay.set_common_column_size([

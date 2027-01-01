@@ -4,7 +4,6 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appGUI.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -20,9 +19,8 @@ def import_entries(app):
     menu entry, so the handler opens its own file dialog.
 
     :return:    a list of (group title, list of entries); an entry is a dict with the keys 'key', 'title',
-                'icon', 'ext', 'creates', 'text' and 'run'
+                'icon_name', 'icon_size', 'ext', 'creates', 'text' and 'run'
     """
-    res = app.resource_location
     handlers = app.f_handlers
 
     vector = [
@@ -151,7 +149,8 @@ def import_entries(app):
          'run': lambda: handlers.on_file_import_ipc2581()},
     ]
     for entry in boards:
-        entry['icon'] = res + '/import.png'
+        entry['icon_name'] = 'import'
+        entry['icon_size'] = 26
         entry['creates'] = _('Gerber and Excellon objects')
         entry['text'] = '%s %s' % (entry['text'], board_text)
 
@@ -160,20 +159,9 @@ def import_entries(app):
 
 
 def entry_icon(app, entry):
-    """The icon of an import entry: the themed icon of a named entry, the theme-resolved
-    raster path of the rest.
-
-    The named entries carry no path: their legacy fallback file follows the legacy naming
-    convention ``/<name><size>.png``. The board entries keep the ``import.png`` raster path;
-    the theme covers ``import``, so the path resolves through the theme with that raster as
-    the fallback under ``resource_location``.
-    """
-    icon_name = entry.get('icon_name')
-    if icon_name is not None:
-        size = entry.get('icon_size', 16)
-        return icon_or_legacy(app, icon_name, size, '/%s%d.png' % (icon_name, size))
-    base = entry['icon'].rsplit('/', 1)[-1]
-    return icon_or_legacy(app, base, 26, '/' + base)
+    get_icon = getattr(app, 'get_icon', None)
+    icon = get_icon(entry['icon_name'], entry['icon_size']) if callable(get_icon) else None
+    return icon if isinstance(icon, QtGui.QIcon) else QtGui.QIcon()
 
 
 class ImportDialog(QtWidgets.QDialog):
@@ -186,7 +174,7 @@ class ImportDialog(QtWidgets.QDialog):
         super().__init__(parent)
         self.app = app
         self.setWindowTitle(_("Import"))
-        self.setWindowIcon(icon_or_legacy(app, 'import', 26, '/import.png'))
+        self.setWindowIcon(app.get_icon('import', 26))
         self.setMinimumSize(640, 400)
         self.resize(760, 460)
 

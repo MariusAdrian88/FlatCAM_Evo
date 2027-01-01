@@ -1,6 +1,7 @@
 """PCB preview controls, using the same frames, project selectors and color dialogs as the GUI."""
 
-from PyQt6 import QtCore, QtGui, QtWidgets
+from appCommon.IconTheme import app_icon
+from PyQt6 import QtCore, QtWidgets
 
 from appGUI.GUIElements import (FCButton, FCColorEntry, FCComboBox, FCFrame, FCLabel,
                                 FCSliderWithDoubleSpinner, FCSliderWithSpinner, GLay, RadioSet)
@@ -8,7 +9,6 @@ from appGUI.GUIElements import (FCButton, FCColorEntry, FCComboBox, FCFrame, FCL
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -82,12 +82,12 @@ class PCBViewerUI:
         frame.setLayout(export)
         layout.addWidget(frame)
         self.export_pdf_button = FCButton(_('3D PDF'))
-        self.export_pdf_button.setIcon(icon_or_legacy(self.app, 'pdf', 32, '/pdf32.png'))
+        self.export_pdf_button.setIcon(app_icon(self.app, 'pdf', 32))
         self.export_pdf_button.setToolTip(_("Export the PCB to a 3D PDF file.\n"
                                             "Requires a PDF reader with U3D support, such as Adobe Acrobat or Foxit.\n"
                                             "Other readers display the static PCB preview."))
         self.export_step_button = FCButton(_('STEP'))
-        self.export_step_button.setIcon(icon_or_legacy(self.app, 'export', 26, '/export.png'))
+        self.export_step_button.setIcon(app_icon(self.app, 'export', 26))
         self.export_step_button.setToolTip(_("Export the PCB to a STEP file (AP214) for MCAD applications.\n"
                                              "Each layer is a part of the assembly, with its color."))
         self.step_content = RadioSet([{'label': _('Board'), 'value': 'board'},
@@ -131,7 +131,7 @@ class PCBViewerUI:
             entry.set_value(color + current[7:])
 
     def add_color(self, grid, row, name, color):
-        entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
+        entry = FCColorEntry(icon=app_icon(self.app, 'set_colors', 64))
         entry.set_value(color)
         grid.addWidget(FCLabel(_("Color:")), row, 0)
         grid.addWidget(entry, row, 1, 1, 2)

@@ -9,6 +9,8 @@ import gettext
 import appTranslation as fcTranslate
 import builtins
 
+from appCommon.IconTheme import app_icon
+
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
     _ = gettext.gettext
@@ -74,9 +76,9 @@ class RichTextToolbar(QtWidgets.QToolBar):
         self.addSeparator()
 
         # character styles
-        self.bold_act = self._toggle(_("Bold"), 'bold32.png', None, "Ctrl+B", self._on_bold)
-        self.italic_act = self._toggle(_("Italic"), 'italic32.png', None, "Ctrl+I", self._on_italic)
-        self.underline_act = self._toggle(_("Underline"), 'underline32.png', None, "Ctrl+U", self._on_underline)
+        self.bold_act = self._toggle(_("Bold"), 'bold', None, "Ctrl+B", self._on_bold)
+        self.italic_act = self._toggle(_("Italic"), 'italic', None, "Ctrl+I", self._on_italic)
+        self.underline_act = self._toggle(_("Underline"), 'underline', None, "Ctrl+U", self._on_underline)
         self.strike_act = self._toggle(_("Strikethrough"), None, "S", None, self._on_strike)
         f = self.widgetForAction(self.strike_act).font()
         f.setStrikeOut(True)
@@ -92,10 +94,10 @@ class RichTextToolbar(QtWidgets.QToolBar):
         self.align_group = QtGui.QActionGroup(self)
         self.align_group.setExclusive(True)
         self.align_acts = {}
-        for flag, name, icon in ((Qt.AlignmentFlag.AlignLeft, _("Align Left"), 'align_left32.png'),
-                                 (Qt.AlignmentFlag.AlignHCenter, _("Center"), 'align_center32.png'),
-                                 (Qt.AlignmentFlag.AlignRight, _("Align Right"), 'align_right32.png'),
-                                 (Qt.AlignmentFlag.AlignJustify, _("Justify"), 'align_justify32.png')):
+        for flag, name, icon in ((Qt.AlignmentFlag.AlignLeft, _("Align Left"), 'align_left'),
+                                 (Qt.AlignmentFlag.AlignHCenter, _("Center"), 'align_center'),
+                                 (Qt.AlignmentFlag.AlignRight, _("Align Right"), 'align_right'),
+                                 (Qt.AlignmentFlag.AlignJustify, _("Justify"), 'align_justify')):
             act = self._toggle(name, icon, None, None, lambda _checked=False, fl=flag: self._on_align(fl))
             self.align_group.addAction(act)
             self.align_acts[flag] = act
@@ -123,9 +125,7 @@ class RichTextToolbar(QtWidgets.QToolBar):
         act.setCheckable(True)
         act.setToolTip(tip + (" (%s)" % shortcut if shortcut else ""))
         if icon:
-            get_icon = getattr(self.app, 'get_icon', None)
-            themed = get_icon(icon, 32) if callable(get_icon) else None
-            act.setIcon(themed if isinstance(themed, QtGui.QIcon) else QtGui.QIcon("%s/%s" % (self.res, icon)))
+            act.setIcon(app_icon(self.app, icon, 32))
         if text:
             act.setText(text)
         if shortcut:

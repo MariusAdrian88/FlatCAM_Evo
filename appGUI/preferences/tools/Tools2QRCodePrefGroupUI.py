@@ -1,7 +1,6 @@
 
-from PyQt6 import QtGui
-from appGUI.icon_fallback import icon_or_legacy
 
+from appCommon.IconTheme import app_icon
 from appGUI.GUIElements import FCSpinner, FCDoubleSpinner, FCCheckBox, FCComboBox, RadioSet, FCTextArea, \
     FCLabel, FCColorEntry, GLay, FCFrame
 from appGUI.preferences.OptionsGroupUI import OptionsGroupUI
@@ -160,7 +159,7 @@ class Tools2QRCodePrefGroupUI(OptionsGroupUI):
         self.fill_color_label.setToolTip(
             _("Set the QRCode fill color (squares color).")
         )
-        self.fill_color_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
+        self.fill_color_entry = FCColorEntry(icon=app_icon(self.app, 'set_colors', 64))
 
         param_grid.addWidget(self.fill_color_label, 16, 0)
         param_grid.addWidget(self.fill_color_entry, 16, 1)
@@ -170,7 +169,7 @@ class Tools2QRCodePrefGroupUI(OptionsGroupUI):
         self.back_color_label.setToolTip(
             _("Set the QRCode background color.")
         )
-        self.back_color_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
+        self.back_color_entry = FCColorEntry(icon=app_icon(self.app, 'set_colors', 64))
 
         param_grid.addWidget(self.back_color_label, 18, 0)
         param_grid.addWidget(self.back_color_entry, 18, 1)

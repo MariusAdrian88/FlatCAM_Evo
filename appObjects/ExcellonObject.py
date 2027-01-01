@@ -11,6 +11,7 @@
 # ##########################################################
 
 from PyQt6 import QtWidgets, QtCore, QtGui
+from appCommon.IconTheme import app_icon
 
 from appParsers.ParseExcellon import (Excellon, hole_ids, to_state, fuse_tool_records, drop_duplicate_holes,
                                       overlapping_holes, duplicate_conflicts_message)
@@ -607,12 +608,10 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
         # ###################### Setup CONTEXT MENU ###################################
         # #############################################################################
         self.ui.tools_table.setupContextMenu()
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('copy', 32) if callable(get_icon) else None
         self.ui.tools_table.addContextMenu(
             _("Copy"),
             lambda: self.on_table_copy_dia(),
-            icon=_ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + "/copy32.png")
+            icon=app_icon(self.app, 'copy', 32)
         )
 
     def on_table_copy_dia(self):

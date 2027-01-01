@@ -25,12 +25,13 @@ and the canvas selection.
 - ``reset_last_regions()``, ``reset_source()``
 """
 
+from appCommon.IconTheme import app_icon
 import logging
 from contextlib import contextmanager
 from copy import deepcopy
 
 import numpy as np
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PyQt6 import QtCore, QtWidgets
 from shapely import Polygon
 
 import gettext
@@ -44,7 +45,6 @@ from camlib import app_option, deepcopy_keep_geometry
 from appPlugins.Common.clearing.params import clearing_diameter, duplicate_row, project_tool_data
 from appPlugins.Common.clearing.selection import AreaSelector
 from appPlugins.Common.clearing.zones import ZonePanel
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -270,15 +270,15 @@ class ClearingToolBase(AppTool):
     def init_context_menu(self):
         self.ui.tools_table.setupContextMenu()
         self.ui.tools_table.addContextMenu(
-            _("Add"), self.on_add_tool_by_key, icon=icon_or_legacy(self.app, 'plus', 16, '/plus16.png')
+            _("Add"), self.on_add_tool_by_key, icon=app_icon(self.app, 'plus', 16)
         )
         self.ui.tools_table.addContextMenu(
             _("Add from DB"), self.on_tool_add_from_db_clicked,
-            icon=icon_or_legacy(self.app, 'plus', 16, '/plus16.png')
+            icon=app_icon(self.app, 'plus', 16)
         )
         self.ui.tools_table.addContextMenu(
             _("Delete"), lambda: self.on_tool_delete(rows_to_delete=None, all_tools=None),
-            icon=icon_or_legacy(self.app, 'delete', 32, '/delete32.png')
+            icon=app_icon(self.app, 'delete', 32)
         )
 
     # ------------------------------------------------------------------------------------------------------------

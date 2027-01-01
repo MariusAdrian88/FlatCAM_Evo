@@ -1,5 +1,6 @@
 """Widgets and presentation for the QRCode plugin."""
 
+from appCommon.IconTheme import app_icon
 from PyQt6 import QtWidgets, QtCore, QtGui
 from PyQt6.QtCore import Qt
 from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCCheckBox, \
@@ -8,7 +9,6 @@ from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCC
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -362,13 +362,13 @@ class QRcodeUI:
         self.export_png_button.bold = True
         self.tools_box.addWidget(self.export_png_button)
         self.qrcode_button = FCButton(_("Insert QRCode"))
-        self.qrcode_button.setIcon(icon_or_legacy(self.app, 'qrcode', 32, '/qrcode32.png'))
+        self.qrcode_button.setIcon(app_icon(self.app, 'qrcode', 32))
         self.qrcode_button.setToolTip(_("Create the QRCode object."))
         self.qrcode_button.bold = True
         self.tools_box.addWidget(self.qrcode_button)
         self.layout.addStretch(1)
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
+        self.reset_button.setIcon(app_icon(self.app, 'reset', 32))
         self.reset_button.setToolTip(_("Will reset the tool parameters."))
         self.layout.addWidget(self.reset_button)
 

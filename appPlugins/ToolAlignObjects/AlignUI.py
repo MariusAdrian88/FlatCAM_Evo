@@ -5,13 +5,13 @@
 # MIT Licence                                              #
 # ##########################################################
 
-from PyQt6 import QtWidgets, QtGui, QtCore
+from appCommon.IconTheme import app_icon
+from PyQt6 import QtWidgets, QtCore
 from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, RadioSet, FCTable, FCCheckBox, FCSpinner
 
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -232,7 +232,7 @@ class AlignUI:
 
         # Buttons
         self.align_object_button = FCButton(_("Align Object"), bold=True)
-        self.align_object_button.setIcon(icon_or_legacy(self.app, 'align', 16, '/align16.png'))
+        self.align_object_button.setIcon(app_icon(self.app, 'align', 16))
         self.align_object_button.setToolTip(
             _("Align the specified object to the aligner object.\n"
               "Click the START point on the moving object, then the DESTINATION point on the aligner object.\n"
@@ -266,7 +266,7 @@ class AlignUI:
 
         # ## Reset Tool
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
+        self.reset_button.setIcon(app_icon(self.app, 'reset', 32))
         self.reset_button.setToolTip(
             _("Will reset the tool parameters.")
         )

@@ -5,6 +5,7 @@
 # License:  MIT Licence                                    #
 # ##########################################################
 
+from appCommon.IconTheme import app_icon
 from PyQt6 import QtWidgets, QtCore, QtGui
 from appTool import AppTool
 from camlib import app_option
@@ -45,7 +46,6 @@ from appPlugins.ToolIsolation.IsolationUI import IsoUI
 from appPlugins.ToolIsolation import IsolationGen
 from appPlugins.ToolIsolation.IsolationGen import tools_for_run
 from appPlugins.ToolIsolation.IsolationJob import IsolationJob, pad_report_message
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -275,17 +275,17 @@ class ToolIsolation(Geometry, AppTool):
         self.ui.tools_table.addContextMenu(
             _("Search and Add"),
             self.on_add_tool_by_key,
-            icon=icon_or_legacy(self.app, 'plus', 16, '/plus16.png')
+            icon=app_icon(self.app, 'plus', 16)
         )
         self.ui.tools_table.addContextMenu(
             _("Pick from DB"),
             self.on_tool_add_from_db_clicked,
-            icon=icon_or_legacy(self.app, 'search_db', 32, '/search_db32.png')
+            icon=app_icon(self.app, 'search_db', 32)
         )
         self.ui.tools_table.addContextMenu(
             _("Delete"),
             lambda: self.on_tool_delete(rows_to_delete=None, all_tools=None),
-            icon=icon_or_legacy(self.app, 'trash', 16, '/trash16.png')
+            icon=app_icon(self.app, 'trash', 16)
         )
 
     def connect_signals_at_init(self):
@@ -1384,7 +1384,7 @@ class ToolIsolation(Geometry, AppTool):
         # tool_add_popup = FCInputDialog(title='%s...' % _("New Tool"),
         #                                text='%s:' % _('Enter a Tool Diameter'),
         #                                min=0.0001, max=10000.0000, decimals=self.decimals)
-        btn_icon = icon_or_legacy(self.app, 'open_excellon', 32, '/open_excellon32.png')
+        btn_icon = app_icon(self.app, 'open_excellon', 32)
 
         tool_add_popup = FCInputDialogSpinnerButton(title='%s...' % _("New Tool"),
                                                     text='%s:' % _('Enter a Tool Diameter'),
@@ -1392,7 +1392,7 @@ class ToolIsolation(Geometry, AppTool):
                                                     button_icon=btn_icon,
                                                     callback=self.on_find_optimal_tooldia,
                                                     parent=self.app.ui)
-        tool_add_popup.setWindowIcon(icon_or_legacy(self.app, 'letter_t_', 32, '/letter_t_32.png'))
+        tool_add_popup.setWindowIcon(app_icon(self.app, 'letter_t_', 32))
 
         def find_optimal(valor):
             tool_add_popup.set_value(float(valor))

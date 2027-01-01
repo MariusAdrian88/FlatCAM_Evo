@@ -12,9 +12,9 @@ from defaults import AppDefaults, is_project_key
 from appCommon.units_registry import CONDITIONAL, convert_options
 from appCommon.DataPath import copy_newer, data_path_from_env, is_portable, portable_dir, set_portable
 from appCommon.Logging import configure_logging
+from appCommon.IconTheme import app_icon
 from appGUI.GUIElements import FCMessageBox
 from appGUI.canvas_colors import CANVAS_DEFAULTS
-from appGUI.icon_fallback import icon_or_legacy
 from appGUI import shortcuts
 
 import gettext
@@ -2186,7 +2186,7 @@ class PreferencesUIManager(QtCore.QObject):
             msgbox.setWindowIcon(QtGui.QIcon(self.ui.app.resource_location + '/app128.png'))
             msgbox.setText('<b>%s</b>' % title)
             msgbox.setInformativeText(txt)
-            msgbox.setIconPixmap(icon_or_legacy(self.ui.app, 'save_as', 64, '/save_as.png').pixmap(64, 64))
+            msgbox.setIconPixmap(app_icon(self.ui.app, 'save_as', 64).pixmap(64, 64))
             bt_yes = msgbox.addButton(_('Yes'), QtWidgets.QMessageBox.ButtonRole.YesRole)
             msgbox.addButton(_('No'), QtWidgets.QMessageBox.ButtonRole.NoRole)
             msgbox.setDefaultButton(bt_yes)

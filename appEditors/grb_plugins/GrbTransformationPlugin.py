@@ -1,11 +1,11 @@
 
 from PyQt6 import QtGui, QtWidgets
+from appCommon.IconTheme import app_icon
 from appTool import AppToolEditor, AppTool
 from appEditors.grb_plugins.GrbCommon import gerber_quad
 from appCommon.SafeEval import safe_eval
 from appGUI.GUIElements import VerticalScrollArea, FCLabel, FCButton, FCFrame, GLay, FCDoubleSpinner, \
     FCInputDoubleSpinner, FCComboBox, NumericalEvalTupleEntry, FCCheckBox, OptionalInputSection
-from appGUI.icon_fallback import icon_or_legacy
 
 import numpy as np
 import shapely
@@ -501,7 +501,7 @@ class TransformEditorTool(AppToolEditor):
                                        min=-359.9999, max=360.0000, decimals=self.decimals,
                                        init_val=float(app_option(self.app, 'tools_transform_rotate')),
                                        parent=self.app.ui)
-        val_box.set_icon(icon_or_legacy(self.app, 'rotate', 48, '/rotate.png'))
+        val_box.set_icon(app_icon(self.app, 'rotate', 48))
 
         val, ok = val_box.get_value()
         if ok:
@@ -518,10 +518,7 @@ class TransformEditorTool(AppToolEditor):
                                        min=-10000.0000, max=10000.0000, decimals=self.decimals,
                                        init_val=float(app_option(self.app, 'tools_transform_offset_x')),
                                        parent=self.app.ui)
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('offsetx', 32) if callable(get_icon) else None
-        val_box.set_icon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/offsetx32.png'))
+        val_box.set_icon(app_icon(self.app, 'offsetx', 32))
 
         val, ok = val_box.get_value()
         if ok:
@@ -538,10 +535,7 @@ class TransformEditorTool(AppToolEditor):
                                        min=-10000.0000, max=10000.0000, decimals=self.decimals,
                                        init_val=float(app_option(self.app, 'tools_transform_offset_y')),
                                        parent=self.app.ui)
-        get_icon = getattr(self.app, 'get_icon', None)
-        _ic = get_icon('offsety', 32) if callable(get_icon) else None
-        val_box.set_icon(
-            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/offsety32.png'))
+        val_box.set_icon(app_icon(self.app, 'offsety', 32))
 
         val, ok = val_box.get_value()
         if ok:
@@ -556,7 +550,7 @@ class TransformEditorTool(AppToolEditor):
                                        min=-359.9999, max=360.0000, decimals=self.decimals,
                                        init_val=float(app_option(self.app, 'tools_transform_skew_x')),
                                        parent=self.app.ui)
-        val_box.set_icon(icon_or_legacy(self.app, 'skewX', 40, '/skewX.png'))
+        val_box.set_icon(app_icon(self.app, 'skewX', 40))
 
         val, ok = val_box.get_value()
         if ok:
@@ -571,7 +565,7 @@ class TransformEditorTool(AppToolEditor):
                                        min=-359.9999, max=360.0000, decimals=self.decimals,
                                        init_val=float(app_option(self.app, 'tools_transform_skew_y')),
                                        parent=self.app.ui)
-        val_box.set_icon(icon_or_legacy(self.app, 'skewY', 40, '/skewY.png'))
+        val_box.set_icon(app_icon(self.app, 'skewY', 40))
 
         val, ok = val_box.get_value()
         if ok:

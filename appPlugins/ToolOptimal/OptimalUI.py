@@ -1,5 +1,6 @@
 """Widgets for Find Optimal."""
 
+from appCommon.IconTheme import app_icon
 from PyQt6 import QtWidgets, QtCore, QtGui
 from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCCheckBox, \
     FCEntry, FCTextArea, FCSpinner, OptionalHideInputSection
@@ -7,7 +8,6 @@ from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCC
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -142,7 +142,7 @@ class OptimalUI:
         self.distances_box.addWidget(self.locate_sec_button)
 
         self.calculate_button = FCButton(_("Find Minimum"), bold=True)
-        self.calculate_button.setIcon(icon_or_legacy(self.app, 'open_excellon', 32, '/open_excellon32.png'))
+        self.calculate_button.setIcon(app_icon(self.app, 'open_excellon', 32))
         self.calculate_button.setToolTip(_("Calculate the minimum distance between copper features,\n"
                                            "this will allow the determination of the right tool to\n"
                                            "use for isolation or copper clearing."))
@@ -151,7 +151,7 @@ class OptimalUI:
         GLay.set_common_column_size([param_grid, res_grid], 0)
         self.layout.addStretch(1)
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
+        self.reset_button.setIcon(app_icon(self.app, 'reset', 32))
         self.reset_button.setToolTip(_("Will reset the tool parameters."))
         self.layout.addWidget(self.reset_button)
         self.loc_ois = OptionalHideInputSection(self.locations_cb, [self.locations_textb, self.locate_button])

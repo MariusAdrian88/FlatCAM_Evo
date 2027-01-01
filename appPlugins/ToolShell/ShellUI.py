@@ -6,6 +6,7 @@
 # MIT Licence                                              #
 # ##########################################################
 
+from appCommon.IconTheme import app_icon
 from PyQt6 import QtCore
 from PyQt6.QtCore import QSettings
 from PyQt6.QtGui import QTextCursor
@@ -19,7 +20,6 @@ import sys
 import gettext
 import appTranslation as fcTranslate
 import builtins
-from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -63,7 +63,7 @@ class TermWidget(QWidget):
         self.setFocusProxy(self._edit)
 
         self._delete_line = FCLabel()
-        self._delete_line.setPixmap(icon_or_legacy(self.app, 'clear_line', 16, '/clear_line16.png').pixmap(16, 16))
+        self._delete_line.setPixmap(app_icon(self.app, 'clear_line', 16).pixmap(16, 16))
         self._delete_line.setMargin(3)
         self._delete_line.setToolTip(_("Clear the text."))
 

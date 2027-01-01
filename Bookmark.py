@@ -1,7 +1,6 @@
 
 from PyQt6 import QtGui, QtCore, QtWidgets
 from appGUI.GUIElements import FCTable, FCEntry, FCButton, FCFileSaveDialog, GLay, FCLabel
-from appGUI.icon_fallback import icon_or_legacy
 
 import sys
 import webbrowser
@@ -230,7 +229,11 @@ class BookmarkManager(QtWidgets.QWidget):
         if len(self.bm_dict) < bm_limit:
             act = QtGui.QAction(parent=self.app.ui.menuhelp_bookmarks)
             act.setText(title)
-            act.setIcon(icon_or_legacy(self.app, 'link', 16, '/link16.png'))
+            get_icon = getattr(self.app, 'get_icon', None)
+            if callable(get_icon):
+                icon = get_icon('link', 16)
+                if isinstance(icon, QtGui.QIcon):
+                    act.setIcon(icon)
             act.triggered.connect(lambda: webbrowser.open(link))
             self.app.ui.menuhelp_bookmarks.insertAction(self.app.ui.menuhelp_bookmarks_manager, act)
 
