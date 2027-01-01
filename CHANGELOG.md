@@ -15,6 +15,7 @@ Application, GUI Preferences and icons:
 - changed: the title bar, ViewCube, editor cursors and remaining GUI controls now use SVG icons from the selected set. Removed 780 redundant PNGs and kept the splash screen, branding and activity animations
 - changed: the application renders and caches icons from the selected set at startup. The activity bar keeps its original animated GIFs and idle images
 - fixed: the title bar, recent files, bookmarks and document toolbar follow the selected icon colors. The Welcome screen keeps its gold file type icons
+- fixed: the mouse cursors of the editor tools click at the tip of the arrow again. With the SVG icons the click point was about 20 pixels away from the tip
 - added: an icon for Edit -> Convert Project Units
 - changed: new installations and factory resets use the minimal layout
 - fixed: Dim text also dims toolbar, tab and menu labels with the Windows dark theme

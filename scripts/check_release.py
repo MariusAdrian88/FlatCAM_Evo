@@ -17,14 +17,6 @@ def check_release(executable):
     catalogs = sorted((lib_dir / 'locale').glob('*/LC_MESSAGES/strings.mo'))
     if not catalogs:
         raise RuntimeError(f'Bundled translations are missing from {lib_dir}')
-    # The Automation MCP start/stop icons ride along with the assets folder in both themes.
-    icons = [lib_dir / 'assets' / 'resources' / name for name in
-             ('mcp_start64.png', 'mcp_stop64.png')]
-    icons += [lib_dir / 'assets' / 'resources' / 'dark_resources' / name for name in
-              ('mcp_start64.png', 'mcp_stop64.png')]
-    missing_icons = [str(icon.relative_to(lib_dir)) for icon in icons if not icon.is_file()]
-    if missing_icons:
-        raise RuntimeError(f'Bundled MCP icons are missing from {lib_dir}: {", ".join(missing_icons)}')
     icon_dir = lib_dir / 'assets' / 'icons'
     theme_icons = ['iso', 'drill', 'mcp_start', 'mcp_stop']
     missing_theme = [f'{style}/{name}.svg' for style in ('classic', 'circuit')

@@ -5,7 +5,7 @@
 # MIT Licence                                              #
 # ##########################################################
 
-from appCommon.IconTheme import app_icon
+from appCommon.IconTheme import app_icon, tool_cursor
 from appHandlers.appHistory import history_of
 from appEditors.grb_plugins.GrbCommon import (gerber_steps, gerber_quad, stored_quad_candidates, DrawToolUtilityShape,
                                                    DrawToolShape, DrawTool, ShapeToolEditorGrb, numeric_aperture_codes)
@@ -313,7 +313,7 @@ class PadEditorGrb(ShapeToolEditorGrb):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero_circle', 49).pixmap(49, 56))
+        self.cursor = tool_cursor(self.draw_app.app, 'aero_circle')
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         try:
@@ -565,7 +565,7 @@ class PadArrayEditorGrb(ShapeToolEditorGrb):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero_array', 49).pixmap(49, 56))
+        self.cursor = tool_cursor(self.draw_app.app, 'aero_array')
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.storage_obj = self.draw_app.storage_dict[self.draw_app.last_aperture_selected]['geometry']
@@ -1093,7 +1093,7 @@ class RegionEditorGrb(ShapeToolEditorGrb):
         except Exception as e:
             log.exception("AppGerberEditor.RegionEditorGrb --> %s" % str(e))
 
-        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero', 49).pixmap(49, 56))
+        self.cursor = tool_cursor(self.draw_app.app, 'aero')
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.draw_app.app.plotcanvas.view.camera.zoom_callback = self.draw_cursor_data
@@ -1782,7 +1782,7 @@ class DiscEditorGrb(ShapeToolEditorGrb):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero_disc', 49).pixmap(49, 56))
+        self.cursor = tool_cursor(self.draw_app.app, 'aero_disc')
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         try:
@@ -1886,7 +1886,7 @@ class DiscSemiEditorGrb(ShapeToolEditorGrb):
         except Exception as e:
             log.exception("AppGerberEditor.DiscSemiEditorGrb --> %s" % str(e))
 
-        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero_semidisc', 49).pixmap(49, 56))
+        self.cursor = tool_cursor(self.draw_app.app, 'aero_semidisc')
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.draw_app.app.inform.emit(_("Click on Center point ..."))
@@ -2203,7 +2203,7 @@ class ArcEditorGrb(DiscSemiEditorGrb):
             draw_app.app.inform.emit('[WARNING_NOTCL] %s' % str(error))
             return
         QtGui.QGuiApplication.restoreOverrideCursor()
-        self.cursor = QtGui.QCursor(app_icon(draw_app.app, 'aero_arc', 49).pixmap(49, 56))
+        self.cursor = tool_cursor(draw_app.app, 'aero_arc')
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
         self._jump_slot = lambda *args: draw_app.update_utility_geometry(data=args[0]) if args else None
         draw_app.app.jump_signal.connect(self._jump_slot)

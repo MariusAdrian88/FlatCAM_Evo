@@ -5,7 +5,7 @@
 # MIT Licence                                              #
 # ##########################################################
 
-from appCommon.IconTheme import app_icon
+from appCommon.IconTheme import app_icon, tool_cursor
 from appCommon.Common import invert_hex_color
 from appHandlers.appHistory import history_of
 from camlib import distance, arc, translate_geometry, object_circle_steps, circle_quad_segs
@@ -314,7 +314,7 @@ class DrillAdd(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero_drill', 49).pixmap(49, 56))
+        self.cursor = tool_cursor(self.draw_app.app, 'aero_drill')
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         # #############################################################################################################
@@ -573,7 +573,7 @@ class DrillArray(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero_drill_array', 49).pixmap(49, 56))
+        self.cursor = tool_cursor(self.draw_app.app, 'aero_drill_array')
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         # #############################################################################################################
@@ -1000,7 +1000,7 @@ class SlotAdd(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero_slot', 49).pixmap(49, 56))
+        self.cursor = tool_cursor(self.draw_app.app, 'aero_slot')
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.radius = float(self.selected_dia / 2.0)
@@ -1384,7 +1384,7 @@ class SlotArray(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(app_icon(self.draw_app.app, 'aero_array', 49).pixmap(49, 56))
+        self.cursor = tool_cursor(self.draw_app.app, 'aero_array')
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         # #############################################################################################################

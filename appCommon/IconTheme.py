@@ -141,6 +141,19 @@ def app_icon(app, name, size):
     return IconThemeResolver().icon(name, size=size)
 
 
+def tool_cursor(app, name):
+    """Return the mouse cursor of an editor tool, with the hotspot on the tip of its arrow."""
+    pixmap = app_icon(app, name, 49).pixmap(49, 49)
+    image = pixmap.toImage()
+    # The arrow starts in the first drawn row. Without a hotspot Qt uses the center of the pixmap.
+    for y in range(image.height()):
+        for x in range(image.width()):
+            if image.pixelColor(x, y).alpha() > 60:
+                dpr = pixmap.devicePixelRatio()
+                return QtGui.QCursor(pixmap, round(x / dpr), round(y / dpr))
+    return QtGui.QCursor(pixmap)
+
+
 class IconThemeResolver:
     """Resolve and render themed SVG icons."""
 

@@ -13,12 +13,8 @@ active theme before rendering (Qt SVG does not resolve CSS custom properties).
   (for example `save.svg`).
 - Legacy raster requests such as `save32.png` are normalized to `save` and resolve
   to `assets/icons/circuit/save.svg` when it exists (S5 compatibility).
-- If no SVG exists, the resolver falls back to the legacy raster resources
-  (`assets/resources/` for light, `assets/resources/dark_resources/` for dark).
-
-The raster files under `assets/resources/` stay as legacy fallback for mock apps and
-names outside the SVG catalog; the SVG theme takes precedence whenever
-`assets/icons/circuit/<name>.svg` exists (S5).
+- If no SVG exists, the resolver returns an empty icon. There is no raster fallback, so
+  each icon name that the code uses needs an SVG in both `circuit` and `classic`.
 
 ## Grid / geometry contract
 
