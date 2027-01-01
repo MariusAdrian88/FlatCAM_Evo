@@ -114,7 +114,7 @@ def restart(monkeypatch):
     stop_all = MachineSafety.stop_all
     monkeypatch.setattr(MachineSafety, 'stop_all', lambda: order.append('stop_all') or stop_all())
     s.execl = Mock(side_effect=lambda *args: order.append('execl'))
-    monkeypatch.setattr(os, 'execl', s.execl)
+    monkeypatch.setattr(appTranslation, '_replace_process', s.execl)
     manager = Mock()
     manager.save_defaults_before_exit.side_effect = lambda **kwargs: order.append('save_defaults') or True
     s.app = SimpleNamespace(preferencesUiManager=manager, new_launch=Mock(), trayIcon=None, options={},

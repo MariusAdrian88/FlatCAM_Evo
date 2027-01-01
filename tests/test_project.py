@@ -2092,7 +2092,7 @@ def restart(qt_app, tmp_path, monkeypatch):
             args=args, saving=workers.running(), save_pending=app.project_save_pending,
             names=project_names(path) if os.path.exists(path) else None))
 
-    monkeypatch.setattr(os, 'execl', execl)
+    monkeypatch.setattr(appTranslation, '_replace_process', execl)
 
     dialogs = Dialogs()
     yield SimpleNamespace(app=app, projects=projects, chosen=chosen, save_dialog=save_dialog, restarts=restarts,

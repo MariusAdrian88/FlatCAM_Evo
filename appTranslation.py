@@ -310,6 +310,26 @@ def restart_program(app, confirmed=False):
     return False
 
 
+def _replace_process(python):
+    if sys.platform != 'win32':
+        os.execl(python, python, *sys.argv)
+        return
+
+    import _winapi
+    import subprocess
+
+    # Windows exec starts another process, then runs DLL detach handlers in the
+    # old one. A handler waiting on a lock held by a stopped thread can hang it.
+    # Only skip detach after the save, machine stop and successful launch.
+    args = sys.argv[1:] if getattr(sys, 'frozen', False) else sys.argv
+    subprocess.Popen([python, *args], close_fds=True)
+    try:
+        _winapi.TerminateProcess(_winapi.GetCurrentProcess(), 0)
+    finally:
+        # Never resume the old GUI once the replacement owns the session.
+        os._exit(0)
+
+
 def _restart_steps(app):
     """The steps of restart_program(); returns only when there is no restart."""
     theme_settings = QSettings("Open Source", "FlatCAM_EVO")
@@ -330,7 +350,7 @@ def _restart_steps(app):
     if not app.preferencesUiManager.save_defaults_before_exit(restart=True):
         return
 
-    # os.execl() emits no aboutToQuit and ends the worker threads: stop the machine and close its port now
+    # Restart bypasses aboutToQuit: stop the machine and close its port now.
     MachineSafety.stop_all()
 
     # the new process must find the socket free
@@ -344,8 +364,7 @@ def _restart_steps(app):
         # Drain the current children before exec replaces the listener. Keep the pool/listener alive if exec fails,
         # so the application can continue with the same pool references held by editors, tools and collections.
         flush_logging()
-        python = sys.executable
-        os.execl(python, python, *sys.argv)
+        _replace_process(sys.executable)
     except Exception:
         # app_run_as_admin = isAdmin()
         msgbox = FCMessageBox(parent=app.ui)

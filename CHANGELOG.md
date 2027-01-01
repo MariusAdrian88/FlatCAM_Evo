@@ -9,6 +9,7 @@ CHANGELOG for FlatCAM Evo
 01.01.2027
 
 Application, GUI Preferences and icons:
+- changed: on Windows, FlatCAM now exits the old instance directly after launching its replacement to reduce the risk of a hang when applying GUI preferences. Restart also preserves arguments containing spaces
 - added: Classic and Circuit SVG icon sets. Classic is the default and uses the original FlatCAM colors. Each set has its own defaults and separate primary and secondary colors for the Light and Dark themes
 - thanks to Jose Vega (@jvegaf) for contributing the SVG icon theme and artwork in PR #119. The set originally listed as Duotone is now called Circuit
 - changed: the title bar, ViewCube, editor cursors and remaining GUI controls now use SVG icons from the selected set. Removed 780 redundant PNGs and kept the splash screen, branding and activity animations

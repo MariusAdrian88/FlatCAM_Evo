@@ -1201,7 +1201,7 @@ def test_every_save_path_keeps_the_defaults_in_mm(tmp_path, monkeypatch, pref_ap
 
     monkeypatch.setattr(appTranslation, 'save_before_restart', lambda app: True)
     # a restart whose save step was removed must fail the test, not restart the test process
-    monkeypatch.setattr(os, 'execl', Mock(side_effect=AssertionError('restarted without the Preferences save')))
+    monkeypatch.setattr(appTranslation, '_replace_process', Mock(side_effect=AssertionError('restarted without the Preferences save')))
     callers = (
         lambda app: App._open_startup_item(app, 'save'),
         lambda app: AppLifecycle.quit_application(app),
