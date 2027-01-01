@@ -13,6 +13,7 @@ from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, Rad
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -148,7 +149,7 @@ class CutoutUI:
 
         # Search and Add new Tool
         self.add_newtool_button = FCButton(_('Search and Add'))
-        self.add_newtool_button.setIcon(QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+        self.add_newtool_button.setIcon(icon_or_legacy(self.app, 'plus', 16, '/plus16.png'))
         self.add_newtool_button.setToolTip(
             _("Add a new tool to the Tool Table\n"
               "with the diameter specified above.\n"
@@ -160,7 +161,7 @@ class CutoutUI:
 
         # Pick from DB new Tool
         self.addtool_from_db_btn = FCButton(_('Pick from DB'))
-        self.addtool_from_db_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/search_db32.png'))
+        self.addtool_from_db_btn.setIcon(icon_or_legacy(self.app, 'search_db', 32, '/search_db32.png'))
         self.addtool_from_db_btn.setToolTip(
             _("Add a new tool to the Tool Table\n"
               "from the Tools Database.\n"
@@ -534,7 +535,7 @@ class CutoutUI:
 
         # Generate a surrounding Geometry object Button
         self.man_geo_creation_btn = FCButton(_("Manual Geometry"))
-        self.man_geo_creation_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/rectangle32.png'))
+        self.man_geo_creation_btn.setIcon(icon_or_legacy(self.app, 'rectangle', 32, '/rectangle32.png'))
         self.man_geo_creation_btn.setToolTip(
             _("Generate a Geometry to be used as cutout.")
         )
@@ -548,7 +549,7 @@ class CutoutUI:
         # Manual Add of Gaps Button
         self.man_gaps_creation_btn = QtWidgets.QToolButton()
         self.man_gaps_creation_btn.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.man_gaps_creation_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/plus32.png'))
+        self.man_gaps_creation_btn.setIcon(icon_or_legacy(self.app, 'plus', 32, '/plus32.png'))
         self.man_gaps_creation_btn.setText(_("Gaps"))
         self.man_gaps_creation_btn.setToolTip(
             _("Left-click a contour on the selected Geometry object to add a bridge.\n"
@@ -563,7 +564,7 @@ class CutoutUI:
 
         # Generate Geometry Button
         self.generate_cutout_btn = FCButton(_("Generate Geometry"), bold=True)
-        self.generate_cutout_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/irregular32.png'))
+        self.generate_cutout_btn.setIcon(icon_or_legacy(self.app, 'irregular', 32, '/irregular32.png'))
         self.generate_cutout_btn.setToolTip(
             _("Generate the cutout geometry.")
         )
@@ -652,7 +653,7 @@ class CutoutUI:
 
         # Drill Cut Button
         self.drillcut_btn = FCButton(_("Cut by Drilling"), bold=True)
-        self.drillcut_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/drill16.png'))
+        self.drillcut_btn.setIcon(icon_or_legacy(self.app, 'drill', 16, '/drill16.png'))
         self.drillcut_btn.setToolTip(
             _("Create a series of drill holes following a geometry line.")
         )
@@ -662,7 +663,7 @@ class CutoutUI:
 
         # ## Reset Tool
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(QtGui.QIcon(self.app.resource_location + '/reset32.png'))
+        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
         self.reset_button.setToolTip(
             _("Will reset the tool parameters.")
         )
@@ -700,12 +701,12 @@ class CutoutUI:
 
     def on_cutout_shape_changed(self, state):
         if state:
-            self.generate_cutout_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/rectangle32.png'))
-            self.man_geo_creation_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/rectangle32.png'))
+            self.generate_cutout_btn.setIcon(icon_or_legacy(self.app, 'rectangle', 32, '/rectangle32.png'))
+            self.man_geo_creation_btn.setIcon(icon_or_legacy(self.app, 'rectangle', 32, '/rectangle32.png'))
             self.cutout_shape_cb.setText('%s' % _("Rectangular"))
         else:
-            self.generate_cutout_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/irregular32.png'))
-            self.man_geo_creation_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/irregular32.png'))
+            self.generate_cutout_btn.setIcon(icon_or_legacy(self.app, 'irregular', 32, '/irregular32.png'))
+            self.man_geo_creation_btn.setIcon(icon_or_legacy(self.app, 'irregular', 32, '/irregular32.png'))
             self.cutout_shape_cb.setText('%s' % _("Any"))
 
     def on_level_changed(self, checked):

@@ -442,7 +442,10 @@ class ExcCopyEditorUI:
 
         # Buttons
         self.add_button = FCButton(_("Add"))
-        self.add_button.setIcon(QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('plus', 16) if callable(get_icon) else None
+        self.add_button.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus16.png'))
         self.layout.addWidget(self.add_button)
         # nothing is connected to the button: the copy is made with the clicks on the canvas (reference, then target)
         # and the panel has no coordinates for a button, so it is hidden instead of doing nothing

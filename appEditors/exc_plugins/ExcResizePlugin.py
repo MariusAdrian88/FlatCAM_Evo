@@ -158,14 +158,20 @@ class ExcResizeEditorUI:
         resize_grid.addWidget(self.res_dia_entry, 0, 1)
 
         self.clear_btn = QtWidgets.QToolButton()
-        self.clear_btn.setIcon(QtGui.QIcon(self.ed_class.app.resource_location + '/trash32.png'))
+        get_icon = getattr(self.ed_class.app, 'get_icon', None)
+        _ic = get_icon('trash', 32) if callable(get_icon) else None
+        self.clear_btn.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.ed_class.app.resource_location + '/trash32.png'))
         resize_grid.addWidget(self.clear_btn, 0, 2)
 
         self.resize_btn = FCButton(_("Resize"))
         self.resize_btn.setToolTip(
             _("Resize a drill or a selection of drills.")
         )
-        self.resize_btn.setIcon(QtGui.QIcon(self.ed_class.app.resource_location + '/resize16.png'))
+        get_icon = getattr(self.ed_class.app, 'get_icon', None)
+        _ic = get_icon('resize', 16) if callable(get_icon) else None
+        self.resize_btn.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.ed_class.app.resource_location + '/resize16.png'))
         self.editor_vbox.addWidget(self.resize_btn)
 
         GLay.set_common_column_size([dia_grid, resize_grid], 0)

@@ -1,3 +1,18 @@
+# Icon theme palette (S1-S3). Single source of truth for icon token colors.
+# Every value is derived from this stylesheet's real colors (see per-token source),
+# except accent2 which is the S3-approved second accent for the light theme.
+ICON_PALETTE = {
+    'ink': '#4d5157',      # QWidget color (stylesheet: "color: #4d5157")
+    'accent': '#0081db',   # selection/accent (stylesheet: "selection-background-color: #0081db")
+    'accent2': '#59ade8',  # S3-approved second accent (light); companion to accent
+    'tint': '#e4e6f2',     # selection tint (stylesheet: "selection-background-color: #e4e6f2")
+    'paper': '#ffffff',    # menu/tooltip surface (stylesheet: "background: #ffffff")
+    'surface': '#f8f9fa',  # widget background (stylesheet: "background: #f8f9fa")
+    'muted': '#babdc2',    # disabled text (stylesheet: "color: #babdc2")
+    'border': '#dadce0',   # borders/separators (stylesheet: "border: 1px solid #dadce0")
+    'danger': '#d93025',   # approved semantic red variant for the apply_red icon; not a stylesheet literal
+}
+
 L_STYLE_SHEET = """
 * {
     padding: 0px;

@@ -32,6 +32,7 @@ from appObjects.CNCJobObject import gcode_file_options
 from appEditors.appTextEditor import AppTextEditor
 
 from io import StringIO
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -146,11 +147,11 @@ class SolderPaste(AppTool):
         self.ui.tools_table.setupContextMenu()
         self.ui.tools_table.addContextMenu(
             _("Add"), lambda: self.on_tool_add(dia=None, muted=None),
-            icon=QtGui.QIcon(self.app.resource_location + "/plus16.png"))
+            icon=icon_or_legacy(self.app, 'plus', 16, '/plus16.png'))
         self.ui.tools_table.addContextMenu(
             _("Delete"), lambda:
             self.on_tool_delete(rows_to_delete=None, all_tools=None),
-            icon=QtGui.QIcon(self.app.resource_location + "/delete32.png")
+            icon=icon_or_legacy(self.app, 'delete', 32, '/delete32.png')
         )
 
     def connect_signals_at_init(self):
@@ -409,7 +410,7 @@ class SolderPaste(AppTool):
         tool_add_popup = FCInputSpinner(title='%s...' % _("New Tool"),
                                         text='%s:' % _('Enter a Tool Diameter'),
                                         min=0.0000, max=100.0000, decimals=self.decimals, step=0.1)
-        tool_add_popup.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/letter_t_32.png'))
+        tool_add_popup.setWindowIcon(icon_or_legacy(self.app, 'letter_t_', 32, '/letter_t_32.png'))
 
         val, ok = tool_add_popup.get_value()
         if ok:

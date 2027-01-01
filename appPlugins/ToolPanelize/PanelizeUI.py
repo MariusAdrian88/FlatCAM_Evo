@@ -5,6 +5,7 @@ from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCC
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -71,8 +72,8 @@ class PanelizeUI:
         self.type_obj_combo = FCComboBox()
         self.type_obj_combo.addItems([_("Gerber"), _("Excellon"), _("Geometry")])
         self.type_obj_combo.setItemIcon(0, QtGui.QIcon(self.app.resource_location + "/flatcam_icon16.png"))
-        self.type_obj_combo.setItemIcon(1, QtGui.QIcon(self.app.resource_location + "/drill16.png"))
-        self.type_obj_combo.setItemIcon(2, QtGui.QIcon(self.app.resource_location + "/geometry16.png"))
+        self.type_obj_combo.setItemIcon(1, icon_or_legacy(self.app, 'drill', 16, '/drill16.png'))
+        self.type_obj_combo.setItemIcon(2, icon_or_legacy(self.app, 'geometry', 16, '/geometry16.png'))
 
         grid0.addWidget(self.type_object_label, 2, 0)
         grid0.addWidget(self.type_obj_combo, 2, 1)
@@ -125,7 +126,7 @@ class PanelizeUI:
         # we get rid of item1 ("Excellon") as it is not suitable for use as a "box" for panelizing
         # self.type_box_combo.view().setRowHidden(1, True)
         self.type_box_combo.setItemIcon(0, QtGui.QIcon(self.app.resource_location + "/flatcam_icon16.png"))
-        self.type_box_combo.setItemIcon(1, QtGui.QIcon(self.app.resource_location + "/geometry16.png"))
+        self.type_box_combo.setItemIcon(1, icon_or_legacy(self.app, 'geometry', 16, '/geometry16.png'))
 
         self.type_box_combo_label = FCLabel('%s:' % _("Box Type"))
         self.type_box_combo_label.setToolTip(
@@ -312,7 +313,7 @@ class PanelizeUI:
         # Generate Panel Button
         # #############################################################################################################
         self.panelize_object_button = FCButton(_("Panelize Object"), bold=True)
-        self.panelize_object_button.setIcon(QtGui.QIcon(self.app.resource_location + '/panelize16.png'))
+        self.panelize_object_button.setIcon(icon_or_legacy(self.app, 'panelize', 16, '/panelize16.png'))
         self.panelize_object_button.setToolTip(
             _("Panelize the specified object around the specified box.\n"
               "In other words it creates multiple copies of the source object,\n"
@@ -324,7 +325,7 @@ class PanelizeUI:
 
         # ## Reset Tool
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(QtGui.QIcon(self.app.resource_location + '/reset32.png'))
+        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
         self.reset_button.setToolTip(
             _("Will reset the tool parameters.")
         )

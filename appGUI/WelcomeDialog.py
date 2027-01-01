@@ -10,6 +10,7 @@ import appTranslation as fcTranslate
 from appCommon.RegisterFileKeywords import Extensions
 from appGUI.AboutContent import PROGRAMMERS, TRANSLATORS, REPOSITORY, WIKI, license_text, attributions_text
 from appGUI.GUIElements import add_case_variants
+from appGUI.icon_fallback import icon_or_legacy
 from appGUI.ImportDialog import KEY_ROLE, import_entries
 
 fcTranslate.apply_language('strings')
@@ -28,20 +29,25 @@ SELECTED_KEY = 'global_welcome_selected'
 def welcome_entries(app):
     imports = {entry['key']: dict(entry) for title, entries in import_entries(app) for entry in entries}
 
-    def entry(key, title, ext, creates, text, icon):
-        return {'key': key, 'title': title, 'ext': ext, 'creates': creates, 'text': text,
-                'icon': app.resource_location + '/' + icon}
+    def entry(key, title, ext, creates, text, icon=None, icon_name=None, icon_size=16):
+        d = {'key': key, 'title': title, 'ext': ext, 'creates': creates, 'text': text}
+        if icon_name is not None:
+            d['icon_name'] = icon_name
+            d['icon_size'] = icon_size
+        else:
+            d['icon'] = app.resource_location + '/' + icon
+        return d
 
     project = entry('project', _('FlatCAM Evo Project'), '.FlatPrj', _('Project'),
-                    _('Open a saved project or start an empty, untitled project.'), 'project16.png')
+                    _('Open a saved project or start an empty, untitled project.'),
+                    icon_name='project', icon_size=16)
     geometry = [entry('geometry', _('Geometry'), '', _('Geometry object'),
-                      _('Start with a blank Geometry object in an untitled project.'), 'geometry16.png')]
+                      _('Start with a blank Geometry object in an untitled project.'),
+                      icon_name='geometry', icon_size=16)]
     for kind in ('dxf', 'svg'):
         vector = imports[kind + '_geometry']
         vector.update(key=kind, title=kind.upper(),
                       text=_('Import vector artwork as Geometry for machining, or as Gerber for PCB processing.'))
-        if kind == 'dxf':
-            vector['icon'] = app.resource_location + '/dxf64.png'
         geometry.append(vector)
     geometry.extend(imports[key] for key in ('hpgl2', 'image', 'pdf') if key in imports)
     pcb = [
@@ -51,13 +57,15 @@ def welcome_entries(app):
               '.smb .sst .ssb .spt .spb .pho .gdo .art .gbd .outline .gdl .gme', _('Gerber object'),
               _('Open PCB artwork, or create a blank Gerber object.'), 'flatcam_icon16.png'),
         entry('excellon', _('Excellon'), '.drl .txt .xln .drd .tap .exc .ncd .xnc', _('Excellon object'),
-              _('Open drilling data, or create a blank Excellon object.'), 'drill16.png'),
-        dict(imports['odb'], title=_('ODB++'), icon=app.resource_location + '/odb64.png'),
+              _('Open drilling data, or create a blank Excellon object.'), icon_name='drill', icon_size=16),
+        dict(imports['odb'], title=_('ODB++'), icon_name='odb', icon_size=64),
         dict(imports['ipc2581'], title=_('IPC-2581')),
         entry('script', _('Script'), '.FlatScript .tcl', _('Script object'),
-              _('Open a script for editing without executing it, or create a blank script.'), 'script_new24.png'),
+              _('Open a script for editing without executing it, or create a blank script.'),
+              icon_name='script_new', icon_size=24),
         entry('document', _('Doc'), '.FlatDoc', _('Document object'),
-              _('Open a FlatCAM Evo document, or create a blank document.'), 'notes16_1.png'),
+              _('Open a FlatCAM Evo document, or create a blank document.'),
+              icon_name='notes16_1', icon_size=16),
     ]
     # Keep the displayed order, appending registry suffixes missing from the original Welcome lists.
     for item, extensions in ((pcb[0], Extensions.grb_list + Extensions.grb_open_list),
@@ -448,19 +456,26 @@ class WelcomeDialog(QtWidgets.QDialog):
             for entry in entries:
                 item = QtWidgets.QTreeWidgetItem(group, [entry['title']])
                 item.setData(0, KEY_ROLE, entry['key'])
-                icon_path = entry['icon']
-                if self.dark:
-                    dark_path = os.path.join(os.path.dirname(icon_path), 'dark_resources', os.path.basename(icon_path))
-                    if os.path.isfile(dark_path):
-                        icon_path = dark_path
-                icon = QtGui.QIcon(icon_path)
-                pixmap = icon.pixmap(QtCore.QSize(18, 18), self.devicePixelRatioF())
-                if not pixmap.isNull():
-                    painter = QtGui.QPainter(pixmap)
-                    painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_SourceIn)
-                    painter.fillRect(pixmap.rect(), QtGui.QColor(self.colors['accent']))
-                    painter.end()
-                    icon = QtGui.QIcon(pixmap)
+                icon_name = entry.get('icon_name')
+                if icon_name:
+                    get_icon = getattr(self.app, 'get_icon', None)
+                    icon = get_icon(icon_name, entry.get('icon_size', 16)) if callable(get_icon) else None
+                    if not isinstance(icon, QtGui.QIcon):
+                        icon = QtGui.QIcon()
+                else:
+                    icon_path = entry['icon']
+                    if self.dark:
+                        dark_path = os.path.join(os.path.dirname(icon_path), 'dark_resources', os.path.basename(icon_path))
+                        if os.path.isfile(dark_path):
+                            icon_path = dark_path
+                    icon = QtGui.QIcon(icon_path)
+                    pixmap = icon.pixmap(QtCore.QSize(18, 18), self.devicePixelRatioF())
+                    if not pixmap.isNull():
+                        painter = QtGui.QPainter(pixmap)
+                        painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_SourceIn)
+                        painter.fillRect(pixmap.rect(), QtGui.QColor(self.colors['accent']))
+                        painter.end()
+                        icon = QtGui.QIcon(pixmap)
                 item.setIcon(0, icon)
                 item.setToolTip(0, '%s (%s)' % (entry['title'], entry['ext']))
                 item.setSizeHint(0, QtCore.QSize(1, 34))
@@ -833,8 +848,8 @@ class WelcomeDialog(QtWidgets.QDialog):
         folder = os.path.dirname(os.path.abspath(item.data(KEY_ROLE)))
         # Use the application theme without inheriting the Welcome dialog's styling.
         menu = QtWidgets.QMenu()
-        open_folder = menu.addAction(QtGui.QIcon(self.app.resource_location + '/folder32_bis.png'), _('Open folder'))
-        copy_link = menu.addAction(QtGui.QIcon(self.app.resource_location + '/copy.png'), _('Copy link'))
+        open_folder = menu.addAction(icon_or_legacy(self.app, 'folder32_bis', 32, '/folder32_bis.png'), _('Open folder'))
+        copy_link = menu.addAction(icon_or_legacy(self.app, 'copy', 32, '/copy.png'), _('Copy link'))
         action = menu.exec(self.recent_list.viewport().mapToGlobal(pos))
         if action == copy_link:
             QtWidgets.QApplication.clipboard().setText(folder)

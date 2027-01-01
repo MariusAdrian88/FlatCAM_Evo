@@ -1,5 +1,6 @@
 
 from PyQt6 import QtWidgets, QtGui
+from appGUI.icon_fallback import icon_or_legacy
 
 from appGUI.GUIElements import FCDoubleSpinner, FCCheckBox, NumericalEvalTupleEntry, FCComboBox, FCLabel, \
     GLay, FCFrame, FCChoiceComboBox
@@ -78,8 +79,12 @@ class ToolsTransformPrefGroupUI(OptionsGroupUI):
         self.type_obj_combo.addItem(_("Geometry"))
 
         self.type_obj_combo.setItemIcon(0, QtGui.QIcon(self.app.resource_location + "/flatcam_icon16.png"))
-        self.type_obj_combo.setItemIcon(1, QtGui.QIcon(self.app.resource_location + "/drill16.png"))
-        self.type_obj_combo.setItemIcon(2, QtGui.QIcon(self.app.resource_location + "/geometry16.png"))
+        get_icon = getattr(self.app, 'get_icon', None)
+        drill_icon = get_icon('drill', 16) if callable(get_icon) else QtGui.QIcon()
+        if not isinstance(drill_icon, QtGui.QIcon):
+            drill_icon = QtGui.QIcon()
+        self.type_obj_combo.setItemIcon(1, drill_icon)
+        self.type_obj_combo.setItemIcon(2, icon_or_legacy(self.app, 'geometry', 16, '/geometry16.png'))
 
         param_grid.addWidget(self.type_object_label, 4, 0)
         param_grid.addWidget(self.type_obj_combo, 4, 1)

@@ -8,6 +8,7 @@ from .PhotoCarveModel import DEFAULTS
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -206,11 +207,6 @@ def add_parameter_fields(owner, layout, decimals):
             grid.addWidget(widget, row, 1)
 
 
-def _icon(app, name):
-    location = getattr(app, 'resource_location', None)
-    return QtGui.QIcon(location + '/' + name) if location else QtGui.QIcon()
-
-
 class PhotoCarveUI:
     pluginName = _("Photo Carve")
 
@@ -242,7 +238,7 @@ class PhotoCarveUI:
         image_frame.setLayout(image_grid)
 
         self.load_button = FCButton(_("Load Image"))
-        self.load_button.setIcon(_icon(app, 'image32.png'))
+        self.load_button.setIcon(icon_or_legacy(app, 'image', 32, '/image32.png'))
         self.load_button.setToolTip(_("Load an image from a file (PNG, JPG, BMP, TIF, ...)."))
         image_grid.addWidget(self.load_button, 0, 0, 1, 2)
 
@@ -297,17 +293,17 @@ class PhotoCarveUI:
         gen_box = QtWidgets.QHBoxLayout()
         layout.addLayout(gen_box)
         self.preview_button = FCButton(_("Preview"))
-        self.preview_button.setIcon(_icon(app, 'preview32.png'))
+        self.preview_button.setIcon(icon_or_legacy(app, 'preview', 32, '/preview32.png'))
         self.preview_button.setToolTip(_("Show what the job makes (depth, dots or laser power)\n"
                                          "and the job area on the canvas."))
         gen_box.addWidget(self.preview_button)
         self.generate_button = FCButton(_("Generate Geometry"), bold=True)
-        self.generate_button.setIcon(_icon(app, 'geometry32.png'))
+        self.generate_button.setIcon(icon_or_legacy(app, 'geometry', 32, '/geometry32.png'))
         self.generate_button.setToolTip(_("Make the Photo Carve Geometry object."))
         gen_box.addWidget(self.generate_button, stretch=1)
 
         self.milling_button = FCButton(_("Open in Milling"))
-        self.milling_button.setIcon(_icon(app, 'milling_tool32.png'))
+        self.milling_button.setIcon(icon_or_legacy(app, 'milling_tool', 32, '/milling_tool32.png'))
         self.milling_button.setToolTip(_("Select the generated Geometry and open the Milling plugin\n"
                                          "to make the CNCJob."))
         layout.addWidget(self.milling_button)
@@ -328,7 +324,7 @@ class PhotoCarveUI:
         self.sim_speed_entry.setToolTip(speed_label.toolTip())
         sim_grid.addWidget(self.sim_speed_entry, row, 1)
         self.sim_button = FCButton(_("Simulate"), bold=True)
-        self.sim_button.setIcon(_icon(app, 'cnc32.png'))
+        self.sim_button.setIcon(icon_or_legacy(app, 'cnc', 32, '/cnc32.png'))
         self.sim_button.setToolTip(_("Start the 3D simulation."))
         sim_grid.addWidget(self.sim_button, row + 1, 0)
         self.stop_button = FCButton(_("Stop"))

@@ -8,7 +8,7 @@
 
 from PyQt6 import QtCore
 from PyQt6.QtCore import QSettings
-from PyQt6.QtGui import QTextCursor, QPixmap
+from PyQt6.QtGui import QTextCursor
 from PyQt6.QtWidgets import QVBoxLayout, QWidget, QHBoxLayout
 
 from appGUI.GUIElements import _BrowserTextEdit, _ExpandableTextEdit, FCLabel
@@ -19,6 +19,7 @@ import sys
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -62,7 +63,7 @@ class TermWidget(QWidget):
         self.setFocusProxy(self._edit)
 
         self._delete_line = FCLabel()
-        self._delete_line.setPixmap(QPixmap(self.app.resource_location + '/clear_line16.png'))
+        self._delete_line.setPixmap(icon_or_legacy(self.app, 'clear_line', 16, '/clear_line16.png').pixmap(16, 16))
         self._delete_line.setMargin(3)
         self._delete_line.setToolTip(_("Clear the text."))
 

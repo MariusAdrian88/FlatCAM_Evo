@@ -301,12 +301,18 @@ class TextEditorUI:
 
         self.font_bold_tb = QtWidgets.QToolButton()
         self.font_bold_tb.setCheckable(True)
-        self.font_bold_tb.setIcon(QtGui.QIcon(self.app.resource_location + '/bold32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('bold', 32) if callable(get_icon) else None
+        self.font_bold_tb.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/bold32.png'))
         hlay.addWidget(self.font_bold_tb)
 
         self.font_italic_tb = QtWidgets.QToolButton()
         self.font_italic_tb.setCheckable(True)
-        self.font_italic_tb.setIcon(QtGui.QIcon(self.app.resource_location + '/italic32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('italic', 32) if callable(get_icon) else None
+        self.font_italic_tb.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/italic32.png'))
         hlay.addWidget(self.font_italic_tb)
 
         param_grid.addWidget(FCLabel('%s:' % _("Size")), 2, 0)

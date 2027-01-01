@@ -12,6 +12,7 @@ from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, NumericalEvalEn
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -172,7 +173,7 @@ class CalcUI:
 
         # ## Buttons
         self.calculate_vshape_button = FCButton(_("Calculate"))
-        self.calculate_vshape_button.setIcon(QtGui.QIcon(self.app.resource_location + '/calculator32.png'))
+        self.calculate_vshape_button.setIcon(icon_or_legacy(self.app, 'calculator', 32, '/calculator32.png'))
 
         self.calculate_vshape_button.setToolTip(
             _("Calculate either the depth of cut or the effective tool diameter.")
@@ -257,7 +258,7 @@ class CalcUI:
             grid_feeds.addLayout(entry_layout, row, 1)
 
         self.calculate_feed_button = FCButton(_("Calculate"))
-        self.calculate_feed_button.setIcon(QtGui.QIcon(self.app.resource_location + '/calculator32.png'))
+        self.calculate_feed_button.setIcon(icon_or_legacy(self.app, 'calculator', 32, '/calculator32.png'))
         self.calculate_feed_button.setToolTip(_("Calculate the selected quantity using the other inputs."))
         grid_feeds.addWidget(self.calculate_feed_button, 16, 0, 1, 2)
 
@@ -654,7 +655,7 @@ class CalcUI:
 
         # ## Buttons
         self.calculate_tin_button = FCButton(_("Calculate"))
-        self.calculate_tin_button.setIcon(QtGui.QIcon(self.app.resource_location + '/calculator32.png'))
+        self.calculate_tin_button.setIcon(icon_or_legacy(self.app, 'calculator', 32, '/calculator32.png'))
         self.calculate_tin_button.setToolTip(
             _("Calculate the chemical quantities for the desired volume of tinning solution.")
         )
@@ -666,7 +667,7 @@ class CalcUI:
 
         # ## Reset Tool
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(QtGui.QIcon(self.app.resource_location + '/reset32.png'))
+        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
         self.reset_button.setToolTip(
             _("Will reset the tool parameters.")
         )

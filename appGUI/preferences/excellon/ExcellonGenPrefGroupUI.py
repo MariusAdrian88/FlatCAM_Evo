@@ -1,5 +1,6 @@
 
 import platform
+from appGUI.icon_fallback import icon_or_legacy
 
 from PyQt6 import QtWidgets, QtCore, QtGui
 
@@ -302,7 +303,7 @@ class ExcellonGenPrefGroupUI(OptionsGroupUI):
         self.line_color_label.setToolTip(
             _("Set the line color for plotted objects.")
         )
-        self.line_color_entry = FCColorEntry(icon=QtGui.QIcon(self.app.resource_location + '/set_colors64.png'))
+        self.line_color_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
 
         obj_grid.addWidget(self.line_color_label, 0, 0)
         obj_grid.addWidget(self.line_color_entry, 0, 1)
@@ -314,7 +315,7 @@ class ExcellonGenPrefGroupUI(OptionsGroupUI):
               "First 6 digits are the color and the last 2\n"
               "digits are for alpha (transparency) level.")
         )
-        self.fill_color_entry = FCColorEntry(icon=QtGui.QIcon(self.app.resource_location + '/set_colors64.png'))
+        self.fill_color_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
 
         obj_grid.addWidget(self.fill_color_label, 2, 0)
         obj_grid.addWidget(self.fill_color_entry, 2, 1)

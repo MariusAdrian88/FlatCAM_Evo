@@ -1,6 +1,7 @@
 
 from PyQt6 import QtCore, QtGui
 from PyQt6.QtCore import QSettings
+from appGUI.icon_fallback import icon_or_legacy
 
 from appGUI.GUIElements import FCDoubleSpinner, FCCheckBox, FCComboBox, RadioSet, OptionalInputSection, FCSpinner, \
     FCColorEntry, FCLabel, GLay, FCFrame
@@ -321,7 +322,7 @@ class GeneralAPPSetGroupUI(OptionsGroupUI):
         self.hud_text_color_label.setToolTip(
             _("Set the color of the HUD text.")
         )
-        self.hud_text_color_entry = FCColorEntry(icon=QtGui.QIcon(self.app.resource_location + '/set_colors64.png'))
+        self.hud_text_color_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
 
         hud_grid.addWidget(self.hud_text_color_label, 4, 0)
         hud_grid.addWidget(self.hud_text_color_entry, 4, 1)
@@ -341,7 +342,7 @@ class GeneralAPPSetGroupUI(OptionsGroupUI):
               "First 6 digits are the color and the last 2\n"
               "digits are for alpha (transparency) level.")
         )
-        self.hud_bg_color_entry = FCColorEntry(icon=QtGui.QIcon(self.app.resource_location + '/set_colors64.png'))
+        self.hud_bg_color_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
 
         hud_grid.addWidget(self.hud_bg_label, 6, 0)
         hud_grid.addWidget(self.hud_bg_color_entry, 6, 1)
@@ -376,7 +377,7 @@ class GeneralAPPSetGroupUI(OptionsGroupUI):
         self.axis_color_label.setToolTip(
             _("Set the color of the screen axis.")
         )
-        self.axis_color_entry = FCColorEntry(icon=QtGui.QIcon(self.app.resource_location + '/set_colors64.png'))
+        self.axis_color_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
 
         ax_grid.addWidget(self.axis_color_label, 0, 0)
         ax_grid.addWidget(self.axis_color_entry, 0, 1)
@@ -468,7 +469,7 @@ class GeneralAPPSetGroupUI(OptionsGroupUI):
         self.mouse_color_label.setToolTip(
             _("Set the color of the mouse cursor.")
         )
-        self.mouse_cursor_entry = FCColorEntry(icon=QtGui.QIcon(self.app.resource_location + '/set_colors64.png'))
+        self.mouse_cursor_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
 
         m_grid.addWidget(self.mouse_color_label, 8, 0)
         m_grid.addWidget(self.mouse_cursor_entry, 8, 1)

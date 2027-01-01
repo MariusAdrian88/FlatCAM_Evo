@@ -13,6 +13,7 @@ from appCommon.imagetrace import PRESETS, PRESET_NAMES, CURVE_MODES
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -32,7 +33,7 @@ class ImageUI:
         self.layout.addWidget(title_label)
         load_layout = QtWidgets.QHBoxLayout()
         self.load_button = FCButton(_("Load Image"))
-        self.load_button.setIcon(QtGui.QIcon(self.app.resource_location + '/image32.png'))
+        self.load_button.setIcon(icon_or_legacy(self.app, 'image', 32, '/image32.png'))
         self.load_button.setToolTip(_("Load and validate an image before importing it."))
         self.load_status = FCLabel('●', color='gray', size=18)
         self.load_status.setToolTip(_("No image loaded."))
@@ -69,7 +70,7 @@ class ImageUI:
         self.tf_type_obj_combo = FCComboBox()
         self.tf_type_obj_combo.addItems([_("Gerber"), _("Geometry")])
         self.tf_type_obj_combo.setItemIcon(0, QtGui.QIcon(self.app.resource_location + "/flatcam_icon16.png"))
-        self.tf_type_obj_combo.setItemIcon(1, QtGui.QIcon(self.app.resource_location + "/geometry16.png"))
+        self.tf_type_obj_combo.setItemIcon(1, icon_or_legacy(self.app, 'geometry', 16, '/geometry16.png'))
         par_grid.addWidget(self.tf_type_obj_combo_label, 0, 0)
         par_grid.addWidget(self.tf_type_obj_combo, 0, 1, 1, 2)
 
@@ -306,7 +307,7 @@ class ImageUI:
         GLay.set_common_column_size([par_grid, mod_grid, raster_grid, trace_grid, preset_grid, options_grid], 0)
 
         self.import_button = FCButton(_("Import Image"))
-        self.import_button.setIcon(QtGui.QIcon(self.app.resource_location + '/image32.png'))
+        self.import_button.setIcon(icon_or_legacy(self.app, 'image', 32, '/image32.png'))
         self.import_button.setToolTip(_("Import the loaded image as a Gerber or Geometry object."))
         self.import_button.setEnabled(False)
         self.layout.addWidget(self.import_button)

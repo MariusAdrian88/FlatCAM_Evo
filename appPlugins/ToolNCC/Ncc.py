@@ -38,6 +38,7 @@ from appPlugins.Common.clearing.controller_base import ClearingToolBase, edited_
 from appPlugins.Common.clearing.methods import NCC_METHODS
 from appPlugins.Common.clearing.params import clearing_diameter, diameter_text, duplicate_row, project_tool_data
 from appPlugins.Common.clearing.ui_sections import show_exclusion_section
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -1200,7 +1201,7 @@ class ToolNcc(Geometry, ClearingToolBase):
         # tool_add_popup = FCInputDialog(title='%s...' % _("New Tool"),
         #                                text='%s:' % _('Enter a Tool Diameter'),
         #                                min=0.0001, max=10000.0000, decimals=self.decimals)
-        btn_icon = QtGui.QIcon(self.app.resource_location + '/open_excellon32.png')
+        btn_icon = icon_or_legacy(self.app, 'open_excellon', 32, '/open_excellon32.png')
 
         tool_add_popup = FCInputDialogSpinnerButton(
             title='%s...' % _("New Tool"),
@@ -1210,7 +1211,7 @@ class ToolNcc(Geometry, ClearingToolBase):
             callback=self.on_find_optimal_tooldia,
             parent=self.app.ui,
         )
-        tool_add_popup.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/letter_t_32.png'))
+        tool_add_popup.setWindowIcon(icon_or_legacy(self.app, 'letter_t_', 32, '/letter_t_32.png'))
 
         def find_optimal(valor):
             tool_add_popup.set_value(float(valor))

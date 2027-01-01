@@ -7,6 +7,7 @@ from appGUI.GUIElements import FCButton, FCCheckBox, FCComboBox, FCFrame, FCLabe
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -82,10 +83,8 @@ class AutomationUI:
         self.tools_box.setSpacing(3)
         self.tools_frame.setLayout(self.tools_box)
 
-        resource = getattr(self.app, 'resource_location', '')
-        resource = resource if isinstance(resource, str) else ''
-        self.mcp_start_icon = QtGui.QIcon(resource + '/mcp_start64.png') if resource else QtGui.QIcon()
-        self.mcp_stop_icon = QtGui.QIcon(resource + '/mcp_stop64.png') if resource else QtGui.QIcon()
+        self.mcp_start_icon = icon_or_legacy(self.app, 'mcp_start', 64, '/mcp_start64.png')
+        self.mcp_stop_icon = icon_or_legacy(self.app, 'mcp_stop', 64, '/mcp_stop64.png')
         app_instance = QtWidgets.QApplication.instance()
         style = app_instance.style() if app_instance is not None else None
 
@@ -124,7 +123,7 @@ class AutomationUI:
         self.tools_box.addLayout(mcp_row)
 
         self.connect_ai_button = FCButton(_("Connect an AI client…"))
-        copy_icon = QtGui.QIcon(resource + '/copy16.png') if resource else QtGui.QIcon()
+        copy_icon = icon_or_legacy(self.app, 'copy', 16, '/copy16.png')
         if copy_icon.isNull() and style is not None:
             copy_icon = style.standardIcon(QtWidgets.QStyle.StandardPixmap.SP_DialogSaveButton)
         self.connect_ai_button.setIcon(copy_icon)

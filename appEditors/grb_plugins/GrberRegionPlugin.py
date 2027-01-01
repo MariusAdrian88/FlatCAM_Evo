@@ -191,7 +191,10 @@ class GrbRegionEditorUI:
         pro_grid.addWidget(self.project_line_entry, 0, 1)
 
         self.clear_btn = QtWidgets.QToolButton()
-        self.clear_btn.setIcon(QtGui.QIcon(self.reg_class.app.resource_location + '/trash32.png'))
+        get_icon = getattr(self.reg_class.app, 'get_icon', None)
+        _ic = get_icon('trash', 32) if callable(get_icon) else None
+        self.clear_btn.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.reg_class.app.resource_location + '/trash32.png'))
         pro_grid.addWidget(self.clear_btn, 0, 2)
 
         GLay.set_common_column_size([dia_grid, pos_grid, pro_grid], 0)

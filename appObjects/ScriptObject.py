@@ -16,6 +16,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from appEditors.appTextEditor import AppTextEditor
 from appObjects.AppObjectTemplate import FlatCAMObj
 from appGUI.ObjectUI import ScriptObjectUI
+from appGUI.icon_fallback import icon_or_legacy
 
 import gettext
 import appTranslation as fcTranslate
@@ -263,7 +264,7 @@ class ScriptObject(FlatCAMObj):
         if self.save_file() == 'fail':
             return 'fail'
         self.script_editor_tab.buttonSave.setStyleSheet('')
-        self.script_editor_tab.buttonSave.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))
+        self.script_editor_tab.buttonSave.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
         if self._app_option('global_open_style') is False:
             self.app.file_opened.emit('script', self.script_filename)
         self.app.file_saved.emit('script', self.script_filename)

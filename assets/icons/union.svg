@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <path d="M9 6a6 6 0 1 0 0 12h6a6 6 0 1 0 0-12z" fill="var(--accent2)" stroke="var(--ink)" stroke-width="1.2" stroke-linejoin="round"/>
+  <path d="M12 7.2a6 6 0 0 1 0 9.6" fill="none" stroke="var(--accent)" stroke-width="1" stroke-dasharray="1.5 1.2"/>
+  <path d="M12 7.2a6 6 0 0 0 0 9.6" fill="none" stroke="var(--accent)" stroke-width="1" stroke-dasharray="1.5 1.2"/>
+</svg>

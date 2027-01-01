@@ -4,6 +4,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appGUI.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -25,36 +26,36 @@ def import_entries(app):
     handlers = app.f_handlers
 
     vector = [
-        {'key': 'svg_geometry', 'title': _('SVG as Geometry'), 'icon': res + '/svg16.png', 'ext': '.svg',
+        {'key': 'svg_geometry', 'title': _('SVG as Geometry'), 'icon_name': 'svg', 'icon_size': 16, 'ext': '.svg',
          'creates': _('Geometry object'),
          'text': _('Reads the paths, the shapes and the text of a Scalable Vector Graphics file. '
                    'Use it for artwork that you mill, cut or engrave. You can select more than one file.'),
          'run': lambda: handlers.on_file_import_svg('geometry')},
-        {'key': 'svg_gerber', 'title': _('SVG as Gerber'), 'icon': res + '/svg16.png', 'ext': '.svg',
+        {'key': 'svg_gerber', 'title': _('SVG as Gerber'), 'icon_name': 'svg', 'icon_size': 16, 'ext': '.svg',
          'creates': _('Gerber object'),
          'text': _('Reads the paths, the shapes and the text of a Scalable Vector Graphics file. '
                    'Use it for copper, solder mask or silkscreen artwork that the isolation and the copper '
                    'clearing plugins process. You can select more than one file.'),
          'run': lambda: handlers.on_file_import_svg('gerber')},
-        {'key': 'dxf_geometry', 'title': _('DXF as Geometry'), 'icon': res + '/dxf16.png', 'ext': '.dxf',
+        {'key': 'dxf_geometry', 'title': _('DXF as Geometry'), 'icon_name': 'dxf', 'icon_size': 16, 'ext': '.dxf',
          'creates': _('Geometry object'),
          'text': _('Reads the lines, the arcs, the circles, the polylines, the splines and the blocks of an '
                    'AutoCAD drawing. Use it for mechanical outlines and for artwork that you mill, cut or engrave.'),
          'run': lambda: handlers.on_file_import_dxf('geometry')},
-        {'key': 'dxf_gerber', 'title': _('DXF as Gerber'), 'icon': res + '/dxf16.png', 'ext': '.dxf',
+        {'key': 'dxf_gerber', 'title': _('DXF as Gerber'), 'icon_name': 'dxf', 'icon_size': 16, 'ext': '.dxf',
          'creates': _('Gerber object'),
          'text': _('Reads the lines, the arcs, the circles, the polylines, the splines and the blocks of an '
                    'AutoCAD drawing. Use it for copper artwork that the isolation and the copper clearing '
                    'plugins process.'),
          'run': lambda: handlers.on_file_import_dxf('gerber')},
-        {'key': 'hpgl2', 'title': _('HPGL2 as Geometry'), 'icon': res + '/dxf16.png', 'ext': '.plt',
+        {'key': 'hpgl2', 'title': _('HPGL2 as Geometry'), 'icon_name': 'dxf', 'icon_size': 16, 'ext': '.plt',
          'creates': _('Geometry object'),
          'text': _('Reads the pen moves of an HPGL/2 plot file, the format of pen plotters and vinyl cutters.'),
          'run': lambda: handlers.on_file_open_hpgl2()},
     ]
     if getattr(app, 'pdf_tool', None) is not None:
         vector.append(
-            {'key': 'pdf', 'title': _('PDF'), 'icon': res + '/pdf32.png', 'ext': '.pdf',
+            {'key': 'pdf', 'title': _('PDF'), 'icon_name': 'pdf', 'icon_size': 32, 'ext': '.pdf',
              'creates': _('Gerber and Excellon objects'),
              'text': _('Reads the vector artwork of a PDF file, for example a PCB print from an EDA program. '
                        'Each layer becomes a Gerber object. The drill holes become an Excellon object.'),
@@ -63,7 +64,7 @@ def import_entries(app):
     raster = []
     if getattr(app, 'image_tool', None) is not None:
         raster.append(
-            {'key': 'image', 'title': _('Image'), 'icon': res + '/image32.png', 'ext': '.bmp .png .jpg .jpeg',
+            {'key': 'image', 'title': _('Image'), 'icon_name': 'image', 'icon_size': 32, 'ext': '.bmp .png .jpg .jpeg',
              'creates': _('Geometry or Gerber object'),
              'text': _('Opens the Image Import plugin in the Plugins tab. The plugin converts a raster image '
                        'to polygons, by the black and white mask or by the trace of the outlines. '
@@ -158,6 +159,23 @@ def import_entries(app):
     return [(title, entries) for title, entries in groups if entries]
 
 
+def entry_icon(app, entry):
+    """The icon of an import entry: the themed icon of a named entry, the theme-resolved
+    raster path of the rest.
+
+    The named entries carry no path: their legacy fallback file follows the legacy naming
+    convention ``/<name><size>.png``. The board entries keep the ``import.png`` raster path;
+    the theme covers ``import``, so the path resolves through the theme with that raster as
+    the fallback under ``resource_location``.
+    """
+    icon_name = entry.get('icon_name')
+    if icon_name is not None:
+        size = entry.get('icon_size', 16)
+        return icon_or_legacy(app, icon_name, size, '/%s%d.png' % (icon_name, size))
+    base = entry['icon'].rsplit('/', 1)[-1]
+    return icon_or_legacy(app, base, 26, '/' + base)
+
+
 class ImportDialog(QtWidgets.QDialog):
     """
     The Import dialog of the Project menu. The left side lists the imports in groups, the right side shows the
@@ -168,7 +186,7 @@ class ImportDialog(QtWidgets.QDialog):
         super().__init__(parent)
         self.app = app
         self.setWindowTitle(_("Import"))
-        self.setWindowIcon(QtGui.QIcon(app.resource_location + '/import.png'))
+        self.setWindowIcon(icon_or_legacy(app, 'import', 26, '/import.png'))
         self.setMinimumSize(640, 400)
         self.resize(760, 460)
 
@@ -270,7 +288,7 @@ class ImportDialog(QtWidgets.QDialog):
             group.setFlags(QtCore.Qt.ItemFlag.ItemIsEnabled)
             for entry in entries:
                 item = QtWidgets.QTreeWidgetItem(group, [entry['title']])
-                item.setIcon(0, QtGui.QIcon(entry['icon']))
+                item.setIcon(0, entry_icon(self.app, entry))
                 item.setToolTip(0, '%s (%s)' % (entry['title'], entry['ext']))
                 item.setData(0, KEY_ROLE, entry['key'])
                 self.entries[entry['key']] = entry
@@ -337,7 +355,7 @@ class ImportDialog(QtWidgets.QDialog):
             self.creates_label.clear()
             self.details_label.clear()
             return
-        self.icon_label.setPixmap(QtGui.QIcon(entry['icon']).pixmap(32, 32))
+        self.icon_label.setPixmap(entry_icon(self.app, entry).pixmap(32, 32))
         self.title_label.setText(entry['title'])
         self.ext_label.setText(entry['ext'])
         self.creates_label.setText(entry['creates'])

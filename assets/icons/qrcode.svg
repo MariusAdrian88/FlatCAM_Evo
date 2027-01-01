@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <rect x="3.5" y="3.5" width="7" height="7" rx="0.8" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.2"/>
+  <rect x="5.5" y="5.5" width="3" height="3" rx="0.4" fill="var(--accent)"/>
+  <rect x="13.5" y="3.5" width="7" height="7" rx="0.8" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.2"/>
+  <rect x="15.5" y="5.5" width="3" height="3" rx="0.4" fill="var(--accent)"/>
+  <rect x="3.5" y="13.5" width="7" height="7" rx="0.8" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.2"/>
+  <rect x="5.5" y="15.5" width="3" height="3" rx="0.4" fill="var(--accent)"/>
+  <path d="M13.5 14h2v2h-2zM16.5 13h1.8v2h-1.8zM18.5 16h2v2h-2zM14.5 17h2v2h-2zM18.5 19h2v1.5h-2zM13.5 19h1.5v1.5h-1.5zM16.8 19h1.2v1.5h-1.2z" fill="var(--accent2)"/>
+</svg>

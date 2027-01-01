@@ -40,6 +40,7 @@ from shapely import LineString
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -376,10 +377,10 @@ class ToolDrilling(Geometry, AppTool):
         self.ui.exclusion_table.setupContextMenu()
         self.ui.exclusion_table.addContextMenu(
             '%s %s' % (_("Copy"), _("coords")), self.on_copy_exclusion_area_coords,
-            icon=QtGui.QIcon(self.app.resource_location + "/copy16.png")
+            icon=icon_or_legacy(self.app, 'copy', 16, '/copy16.png')
         )
         self.ui.exclusion_table.addContextMenu(
-            _("Delete"), self.on_delete_sel_areas, icon=QtGui.QIcon(self.app.resource_location + "/trash16.png")
+            _("Delete"), self.on_delete_sel_areas, icon=icon_or_legacy(self.app, 'trash', 16, '/trash16.png')
         )
 
     def unset_context_menu(self):

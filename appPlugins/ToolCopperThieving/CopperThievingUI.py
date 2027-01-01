@@ -5,6 +5,7 @@ from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, Rad
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -226,7 +227,7 @@ class ThievingUI:
         lines_grid.addWidget(self.lines_spacing_entry, 6, 1)
         lines_grid.addWidget(FCLabel(self.units_len), 6, 2)
         self.fill_button = FCButton(_("Insert Copper thieving"), bold=True)
-        self.fill_button.setIcon(QtGui.QIcon(self.app.resource_location + '/copperfill32.png'))
+        self.fill_button.setIcon(icon_or_legacy(self.app, 'copperfill', 32, '/copperfill32.png'))
         self.fill_button.setToolTip(
             _("Will add a polygon (may be split in multiple parts)\n"
               "that will surround the actual Gerber traces at a certain distance."))
@@ -259,7 +260,7 @@ class ThievingUI:
         grid_lay_1.addWidget(self.rb_thickness_entry, 6, 1)
         grid_lay_1.addWidget(FCLabel(self.units_len), 6, 2)
         self.rb_button = FCButton(_("Insert Robber Bar"), bold=True)
-        self.rb_button.setIcon(QtGui.QIcon(self.app.resource_location + '/robber32.png'))
+        self.rb_button.setIcon(icon_or_legacy(self.app, 'robber', 32, '/robber32.png'))
         self.rb_button.setToolTip(
             _("Will add a polygon with a defined thickness\n"
               "that will surround the actual Gerber object\n"
@@ -325,7 +326,7 @@ class ThievingUI:
         GLay.set_common_column_size(
             [i_grid_lay, grid_lay, grid_lay_1, grid_lay_2, dots_grid, squares_grid, lines_grid], 0)
         self.ppm_button = FCButton(_("Generate pattern plating mask"), bold=True)
-        self.ppm_button.setIcon(QtGui.QIcon(self.app.resource_location + '/pattern32.png'))
+        self.ppm_button.setIcon(icon_or_legacy(self.app, 'pattern', 32, '/pattern32.png'))
         self.ppm_button.setToolTip(
             _("Will add to the soldermask gerber geometry\n"
               "the geometries of the copper thieving and/or\n"
@@ -333,7 +334,7 @@ class ThievingUI:
         self.tools_box.addWidget(self.ppm_button)
         self.layout.addStretch(1)
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(QtGui.QIcon(self.app.resource_location + '/reset32.png'))
+        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
         self.reset_button.setToolTip(_("Will reset the tool parameters."))
         self.layout.addWidget(self.reset_button)
 

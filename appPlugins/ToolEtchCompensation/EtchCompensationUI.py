@@ -13,6 +13,7 @@ from appPlugins.ToolEtchCompensation.EtchCompensationGen import ETCHANTS
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -208,7 +209,7 @@ class EtchUI:
         self.tools_box.addWidget(self.preview_button)
 
         self.compensate_btn = FCButton(_('Compensate'), bold=True)
-        self.compensate_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/etch_32.png'))
+        self.compensate_btn.setIcon(icon_or_legacy(self.app, 'etch_', 32, '/etch_32.png'))
         self.compensate_btn.setToolTip(
             _("Will grow the copper features by the lateral offset to compensate the lateral etch.\n"
               "A negative manual offset shrinks the copper.\nThe source object is not changed.")
@@ -217,7 +218,7 @@ class EtchUI:
         self.tools_box.addStretch(1)
 
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(QtGui.QIcon(self.app.resource_location + '/reset32.png'))
+        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
         self.reset_button.setToolTip(_("Will reset the tool parameters."))
         self.layout.addWidget(self.reset_button)
 

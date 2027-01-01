@@ -5,6 +5,7 @@ from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCC
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -149,7 +150,7 @@ class MarkersUI:
         off_grid.addWidget(FCLabel("%s" % self.units), 3, 2)
 
         self.offset_link_button = QtWidgets.QToolButton()
-        self.offset_link_button.setIcon(QtGui.QIcon(self.app.resource_location + '/link32.png'))
+        self.offset_link_button.setIcon(icon_or_legacy(self.app, 'link', 32, '/link32.png'))
         self.offset_link_button.setSizePolicy(QtWidgets.QSizePolicy.Policy.MinimumExpanding,
                                               QtWidgets.QSizePolicy.Policy.Expanding)
         self.offset_link_button.setCheckable(True)
@@ -211,7 +212,7 @@ class MarkersUI:
         grid_sel.addWidget(self.marker_coords_entry, 4, 1)
 
         self.add_marker_button = FCButton(_("Add Marker"), bold=True)
-        self.add_marker_button.setIcon(QtGui.QIcon(self.app.resource_location + '/corners_32.png'))
+        self.add_marker_button.setIcon(icon_or_legacy(self.app, 'corners_', 32, '/corners_32.png'))
         self.add_marker_button.setToolTip(
             _("Will add corner markers to the selected object.")
         )
@@ -236,7 +237,7 @@ class MarkersUI:
         grid_drill.addWidget(self.drill_dia_entry, 0, 1)
         grid_drill.addWidget(FCLabel("%s" % self.units), 0, 2)
         self.drill_button = FCButton(_("Create Excellon Object"), bold=True)
-        self.drill_button.setIcon(QtGui.QIcon(self.app.resource_location + '/drill32.png'))
+        self.drill_button.setIcon(icon_or_legacy(self.app, 'drill', 32, '/drill32.png'))
         self.drill_button.setToolTip(
             _("Will add drill holes in the center of the markers.")
         )
@@ -246,7 +247,7 @@ class MarkersUI:
         self.check_label = FCLabel('%s' % _("Check in Locations"), color='indigo', bold=True)
         self.tools_box.addWidget(self.check_label)
         self.check_button = FCButton(_("Create Excellon Object"), bold=True)
-        self.check_button.setIcon(QtGui.QIcon(self.app.resource_location + '/drill32.png'))
+        self.check_button.setIcon(icon_or_legacy(self.app, 'drill', 32, '/drill32.png'))
         self.check_button.setToolTip(
             _("Will create an Excellon object using a special preprocessor.\n"
               "The spindle will not start and the mounted probe will move to\n"
@@ -280,7 +281,7 @@ class MarkersUI:
         self.obj_insert_combo.is_last = False
         insert_grid.addWidget(self.obj_insert_combo, 2, 0, 1, 2)
         self.insert_markers_button = FCButton(_("Insert Marker"), bold=True)
-        self.insert_markers_button.setIcon(QtGui.QIcon(self.app.resource_location + '/corners_32.png'))
+        self.insert_markers_button.setIcon(icon_or_legacy(self.app, 'corners_', 32, '/corners_32.png'))
         self.insert_markers_button.setToolTip(
             _("Will add corner markers to the selected object.")
         )
@@ -289,7 +290,7 @@ class MarkersUI:
         self.layout.addStretch(1)
 
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(QtGui.QIcon(self.app.resource_location + '/reset32.png'))
+        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
         self.reset_button.setToolTip(
             _("Will reset the tool parameters.")
         )

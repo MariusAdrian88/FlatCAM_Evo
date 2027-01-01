@@ -13,6 +13,7 @@ from appGUI.SolderPasteSettings import SolderPasteSettings
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -116,14 +117,14 @@ class SolderUI:
         self.addtool_entry.setSingleStep(0.1)
 
         self.addtool_btn = QtWidgets.QToolButton()
-        self.addtool_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+        self.addtool_btn.setIcon(icon_or_legacy(self.app, 'plus', 16, '/plus16.png'))
         self.addtool_btn.setToolTip(
             _("Add a new nozzle tool to the Tool Table\n"
               "with the diameter specified above.")
         )
 
         self.deltool_btn = QtWidgets.QToolButton()
-        self.deltool_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/trash16.png'))
+        self.deltool_btn.setIcon(icon_or_legacy(self.app, 'trash', 16, '/trash16.png'))
         self.deltool_btn.setToolTip(
             _("Delete a selection of tools in the Tool Table\n"
               "by first selecting a row in the Tool Table.")
@@ -452,7 +453,7 @@ class SolderUI:
 
         # Generate Geometry
         self.soldergeo_btn = FCButton(_("Generate Geometry"), bold=True)
-        self.soldergeo_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/geometry32.png'))
+        self.soldergeo_btn.setIcon(icon_or_legacy(self.app, 'geometry', 32, '/geometry32.png'))
 
         self.soldergeo_btn.setToolTip(
             _("Generate solder paste dispensing geometry.")
@@ -492,7 +493,7 @@ class SolderUI:
 
         # ## Buttons
         self.solder_gcode_btn = FCButton(_("Generate CNCJob"), bold=True)
-        self.solder_gcode_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/cnc16.png'))
+        self.solder_gcode_btn.setIcon(icon_or_legacy(self.app, 'cnc', 16, '/cnc16.png'))
         self.solder_gcode_btn.setToolTip(
             _("Generate GCode for Solder Paste dispensing\n"
               "on PCB pads.")
@@ -517,7 +518,7 @@ class SolderUI:
         # Save and Review GCode
         buttons_hlay = QtWidgets.QHBoxLayout()
         self.solder_gcode_save_btn = FCButton(_("Save GCode"), bold=True)
-        self.solder_gcode_save_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))
+        self.solder_gcode_save_btn.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
         self.solder_gcode_save_btn.setToolTip(
             _("Save the generated GCode for Solder Paste dispensing\n"
               "on PCB pads, to a file.")
@@ -525,7 +526,7 @@ class SolderUI:
 
         self.solder_gcode_view_btn = QtWidgets.QToolButton()
         self.solder_gcode_view_btn.setToolTip(_("Review CNC Code."))
-        self.solder_gcode_view_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/find32.png'))
+        self.solder_gcode_view_btn.setIcon(icon_or_legacy(self.app, 'find', 32, '/find32.png'))
 
         buttons_hlay.addWidget(self.solder_gcode_save_btn)
         buttons_hlay.addWidget(self.solder_gcode_view_btn)
@@ -539,14 +540,14 @@ class SolderUI:
 
         # ## Reset Tool
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(QtGui.QIcon(self.app.resource_location + '/reset32.png'))
+        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
         self.reset_button.setToolTip(
             _("Will reset the tool parameters.")
         )
         self.layout.addWidget(self.reset_button)
 
         # action to be added in the combobox context menu
-        self.combo_context_del_action = QtGui.QAction(QtGui.QIcon(self.app.resource_location + '/trash16.png'),
+        self.combo_context_del_action = QtGui.QAction(icon_or_legacy(self.app, 'trash', 16, '/trash16.png'),
                                                       _("Delete Object"))
 
         # #################################### FINSIHED GUI ###########################

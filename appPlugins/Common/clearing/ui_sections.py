@@ -20,6 +20,7 @@ from appGUI.GUIElements import (
     FCButton, FCCheckBox, FCComboBox, FCComboBox2, FCDoubleSpinner, FCFrame, FCLabel, FCTable, GLay,
     OptionalInputSection, RadioSet,
 )
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -125,7 +126,7 @@ def build_add_tool(ui, tool_grid, *, span, dia_tooltip, dia_object_name, dia_min
     grid.addLayout(button_grid, 6, 0, 1, span)
 
     search = _put(ui, 'search_and_add_btn', FCButton(_('Search and Add')))
-    search.setIcon(QtGui.QIcon(ui.app.resource_location + '/plus16.png'))
+    search.setIcon(icon_or_legacy(ui.app, 'plus', 16, '/plus16.png'))
     search.setToolTip(
         _("Add a new tool to the Tool Table\n"
           "with the diameter specified above.\n"
@@ -136,7 +137,7 @@ def build_add_tool(ui, tool_grid, *, span, dia_tooltip, dia_object_name, dia_min
     button_grid.addWidget(search, 0, 0)
 
     pick = _put(ui, 'addtool_from_db_btn', FCButton(_('Pick from DB')))
-    pick.setIcon(QtGui.QIcon(ui.app.resource_location + '/search_db32.png'))
+    pick.setIcon(icon_or_legacy(ui.app, 'search_db', 32, '/search_db32.png'))
     pick.setToolTip(
         _("Add a new tool to the Tool Table\n"
           "from the Tools Database.\n"
@@ -146,7 +147,7 @@ def build_add_tool(ui, tool_grid, *, span, dia_tooltip, dia_object_name, dia_min
     button_grid.addWidget(pick, 1, 0)
 
     delete = _put(ui, 'deltool_btn', FCButton())
-    delete.setIcon(QtGui.QIcon(ui.app.resource_location + '/trash16.png'))
+    delete.setIcon(icon_or_legacy(ui.app, 'trash', 16, '/trash16.png'))
     delete.setToolTip(
         _("Delete a selection of tools in the Tool Table\n"
           "by first selecting a row in the Tool Table.")

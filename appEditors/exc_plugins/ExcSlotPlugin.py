@@ -255,11 +255,17 @@ class ExcSlotEditorUI:
         pro_grid.addWidget(self.project_line_entry, 0, 1)
 
         self.clear_btn = QtWidgets.QToolButton()
-        self.clear_btn.setIcon(QtGui.QIcon(self.ed_class.app.resource_location + '/trash32.png'))
+        get_icon = getattr(self.ed_class.app, 'get_icon', None)
+        _ic = get_icon('trash', 32) if callable(get_icon) else None
+        self.clear_btn.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.ed_class.app.resource_location + '/trash32.png'))
         pro_grid.addWidget(self.clear_btn, 0, 2)
 
         self.add_btn = FCButton(_("Add"))
-        self.add_btn.setIcon(QtGui.QIcon(self.ed_class.app.resource_location + '/plus32.png'))
+        get_icon = getattr(self.ed_class.app, 'get_icon', None)
+        _ic = get_icon('plus', 32) if callable(get_icon) else None
+        self.add_btn.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.ed_class.app.resource_location + '/plus32.png'))
         self.editor_vbox.addWidget(self.add_btn)
 
         GLay.set_common_column_size([dia_grid, par_grid, pos_grid, pro_grid], 0)

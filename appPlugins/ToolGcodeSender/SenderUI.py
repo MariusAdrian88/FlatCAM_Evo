@@ -24,6 +24,7 @@ from appPlugins.ToolGcodeSender.SenderStatusUI import (
 import gettext
 import appTranslation as fcTranslate
 import builtins
+from appPlugins.Common.icon_fallback import icon_or_legacy
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -199,7 +200,7 @@ class GcodeSenderUI:
 
         # an icon button in the title row (the text would widen the row): the Machine panel switch
         self.console_cb = _PanelToggle()
-        self.console_cb.setIcon(QtGui.QIcon(self.app.resource_location + '/panel16.png'))
+        self.console_cb.setIcon(icon_or_legacy(self.app, 'panel', 16, '/panel16.png'))
         self.console_cb.setAccessibleName(_("Machine panel"))
         self.console_cb.setToolTip(
             _("Machine panel: show the panel of the machine at the right: state, jog, program and console."))
@@ -356,7 +357,7 @@ class GcodeSenderUI:
         self.com_list_combo = FCComboBox()
         self.com_list_combo.setToolTip(_("The serial port of the controller."))
         self.com_search_button = QtWidgets.QToolButton()
-        self.com_search_button.setIcon(QtGui.QIcon(self.app.resource_location + '/find32.png'))
+        self.com_search_button.setIcon(icon_or_legacy(self.app, 'find', 32, '/find32.png'))
         self.com_search_button.setAccessibleName(_("Search"))
         self.com_search_button.setToolTip(
             _("Search for the available serial ports.")
@@ -438,7 +439,7 @@ class GcodeSenderUI:
         self.pendant_url_entry.setReadOnly(True)
         self.pendant_url_entry.setToolTip(_("The address of the pendant, with its token. Do not share it."))
         self.pendant_copy_button = QtWidgets.QToolButton()
-        self.pendant_copy_button.setIcon(QtGui.QIcon(self.app.resource_location + '/copy16.png'))
+        self.pendant_copy_button.setIcon(icon_or_legacy(self.app, 'copy', 16, '/copy16.png'))
         self.pendant_copy_button.setAccessibleName(_("Copy"))
         self.pendant_replace_button = FCButton(_("Replace link"))
         self.pendant_replace_button.setToolTip(_("Invalidate the old pendant link and generate a new one."))
@@ -796,7 +797,7 @@ class GcodeSenderUI:
         heightmap_box.addWidget(self.stop_probing_button)
 
         self.grbl_save_height_map_button = QtWidgets.QToolButton()
-        self.grbl_save_height_map_button.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))
+        self.grbl_save_height_map_button.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
         self.grbl_save_height_map_button.setToolTip(
             _("Will save the GRBL height map.")
         )
@@ -964,7 +965,7 @@ class GcodeSenderUI:
         ov_grid.setRowStretch(5, 1)
 
         self.save_levelled_button = FCButton(_("Save levelled G-code"))
-        self.save_levelled_button.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))
+        self.save_levelled_button.setIcon(icon_or_legacy(self.app, 'save_as', 64, '/save_as.png'))
         self.save_levelled_button.setToolTip(_("Save the G-code that the sender streams, after the levelling."))
 
         self.view3d_button = FCButton(_("Show in Plot 3D"))
@@ -1088,7 +1089,7 @@ class GcodeSenderUI:
 
         # ## Reset Tool
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
-        self.reset_button.setIcon(QtGui.QIcon(self.app.resource_location + '/reset32.png'))
+        self.reset_button.setIcon(icon_or_legacy(self.app, 'reset', 32, '/reset32.png'))
         self.reset_button.setToolTip(
             _("Will reset the tool parameters.")
         )

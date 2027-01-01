@@ -125,10 +125,14 @@ def on_language_apply_click(app, restart=False):
         title = _("The application will restart.")
         txt = '%s %s?' % (_("Are you sure do you want to change the current language to"), name.capitalize())
         msgbox.setWindowTitle('%s ...' % _("Apply Language"))  # taskbar still shows it
+        get_icon = getattr(app, 'get_icon', None)
         msgbox.setWindowIcon(QtGui.QIcon(resource_loc + '/app128.png'))
         msgbox.setText('<b>%s</b>' % title)
         msgbox.setInformativeText(txt)
-        msgbox.setIconPixmap(QtGui.QPixmap(resource_loc + '/language32.png'))
+        _lang = get_icon('language', 32) if callable(get_icon) else None
+        _lang_ok = isinstance(QtGui.QIcon, type) and isinstance(_lang, QtGui.QIcon)
+        _lang = _lang if _lang_ok else QtGui.QIcon(resource_loc + '/language32.png')
+        msgbox.setIconPixmap(_lang.pixmap(32, 32))
 
         bt_yes = msgbox.addButton(_("Yes"), QtWidgets.QMessageBox.ButtonRole.YesRole)
         bt_no = msgbox.addButton(_("No"), QtWidgets.QMessageBox.ButtonRole.NoRole)

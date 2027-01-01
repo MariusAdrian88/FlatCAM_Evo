@@ -439,7 +439,10 @@ class CopyEditorUI:
 
         # Buttons
         self.add_button = FCButton(_("Add"))
-        self.add_button.setIcon(QtGui.QIcon(self.app.resource_location + '/plus16.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('plus', 16) if callable(get_icon) else None
+        self.add_button.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/plus16.png'))
         self.layout.addWidget(self.add_button)
 
         GLay.set_common_column_size([

@@ -1,5 +1,6 @@
 
 from PyQt6 import QtGui
+from appGUI.icon_fallback import icon_or_legacy
 
 from appGUI.GUIElements import RadioSet, FCDoubleSpinner, FCCheckBox, FCComboBox, FCColorEntry, FCLabel, FCSpinner, \
     GLay, FCComboBox2, FCFrame
@@ -232,7 +233,7 @@ class ToolsFilmPrefGroupUI(OptionsGroupUI):
         self.film_color_label.setToolTip(
             _("Set the film color when positive film is selected.")
         )
-        self.film_color_entry = FCColorEntry(icon=QtGui.QIcon(self.app.resource_location + '/set_colors64.png'))
+        self.film_color_entry = FCColorEntry(icon=icon_or_legacy(self.app, 'set_colors', 64, '/set_colors64.png'))
 
         grid_par.addWidget(self.film_color_label, 6, 0)
         grid_par.addWidget(self.film_color_entry, 6, 1)

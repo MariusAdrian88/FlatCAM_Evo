@@ -29,6 +29,7 @@ from camlib import app_option, deepcopy_keep_geometry
 from appGUI.GUIElements import FCLabel, GLay, FCDoubleSpinner, FCTree, FCButton, FCFrame, FCCheckBox, FCEntry, \
     FCTextEdit, show_selected_rows
 from appGUI.VisPyVisuals import ShapeCollection
+from appGUI.icon_fallback import icon_or_legacy
 
 from appEditors.geo_plugins.GeoBufferPlugin import BufferSelectionTool
 from appEditors.geo_plugins.GeoPaintPlugin import PaintOptionsTool
@@ -1688,13 +1689,19 @@ class AppGeoEditor(QtCore.QObject):
     def on_menu_request(self, pos):
         menu = QtWidgets.QMenu()
 
-        delete_action = menu.addAction(QtGui.QIcon(self.app.resource_location + '/delete32.png'), _("Delete"))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('delete', 32) if callable(get_icon) else None
+        delete_action = menu.addAction(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/delete32.png'),
+            _("Delete"))
         delete_action.triggered.connect(self.delete_selected)
 
         menu.addSeparator()
 
-        orientation_change = menu.addAction(QtGui.QIcon(self.app.resource_location + '/orientation32.png'),
-                                            _("Change"))
+        _ic = get_icon('orientation', 32) if callable(get_icon) else None
+        orientation_change = menu.addAction(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/orientation32.png'),
+            _("Change"))
         orientation_change.triggered.connect(self.on_change_orientation)
 
         if not self.ui.tw.selectedItems():
@@ -4304,7 +4311,10 @@ class AppGeoEditorUI:
         is_ccw_lbl = FCLabel('%s:' % _("Is CCW"), bold=True)
         self.is_ccw_entry = FCLabel('None')
         self.change_orientation_btn = FCButton(_("Change"))
-        self.change_orientation_btn.setIcon(QtGui.QIcon(self.app.resource_location + '/orientation32.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('orientation', 32) if callable(get_icon) else None
+        self.change_orientation_btn.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/orientation32.png'))
         self.change_orientation_btn.setToolTip(
             _("Change the orientation of the geometric element.\n"
               "Works for LinearRing and Polygons.")
@@ -4507,7 +4517,10 @@ class AppGeoEditorUI:
 
         # Editor
         self.exit_editor_button = FCButton(_('Exit Editor'), bold=True)
-        self.exit_editor_button.setIcon(QtGui.QIcon(self.app.resource_location + '/power16.png'))
+        get_icon = getattr(self.app, 'get_icon', None)
+        _ic = get_icon('power', 16) if callable(get_icon) else None
+        self.exit_editor_button.setIcon(
+            _ic if isinstance(_ic, QtGui.QIcon) else QtGui.QIcon(self.app.resource_location + '/power16.png'))
         self.exit_editor_button.setToolTip(
             _("Exit from Editor.")
         )
@@ -5093,7 +5106,7 @@ class FCCircle(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location + '/aero_circle_geo.png'))
+        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_circle_geo', 49, '/aero_circle_geo.png').pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.draw_app.app.plotcanvas.view.camera.zoom_callback = self.draw_cursor_data
@@ -5364,7 +5377,7 @@ class FCArc(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location + '/aero_arc.png'))
+        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_arc', 49, '/aero_arc.png').pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.draw_app.app.inform.emit(_("Click on Center point ..."))
@@ -5614,7 +5627,7 @@ class FCRectangle(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location + '/aero.png'))
+        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero', 49, '/aero.png').pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.draw_app.app.plotcanvas.view.camera.zoom_callback = self.draw_cursor_data
@@ -5867,7 +5880,7 @@ class FCPolygon(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location + '/aero.png'))
+        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero', 49, '/aero.png').pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.draw_app.app.plotcanvas.view.camera.zoom_callback = self.draw_cursor_data
@@ -7291,7 +7304,7 @@ class FCText(FCShapeTool):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
             pass
-        self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location + '/aero_text.png'))
+        self.cursor = QtGui.QCursor(icon_or_legacy(self.draw_app.app, 'aero_text', 49, '/aero_text.png').pixmap(49, 56))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
 
         self.app = draw_app.app
