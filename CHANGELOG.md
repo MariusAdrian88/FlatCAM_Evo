@@ -6,6 +6,27 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+01.01.2027
+
+Application, GUI Preferences and icons:
+- added: Classic and Duotone SVG icon sets. Classic is the default and uses the original FlatCAM colors. Each set has its own defaults and separate primary and secondary colors for the Light and Dark themes
+- changed: the application renders and caches icons from the selected set at startup. The activity bar keeps its original animated GIFs and idle images
+- fixed: the title bar, recent files, bookmarks and document toolbar follow the selected icon colors. The Welcome screen keeps its gold file type icons
+- added: an icon for Edit -> Convert Project Units
+- changed: new installations and factory resets use the minimal layout
+- fixed: Dim text also dims toolbar, tab and menu labels with the Windows dark theme
+
+Canvas:
+- replaced Dark Canvas with a Canvas section in Application -> GUI Preferences. The Light and Dark themes each have colors for the canvas, major grid lines and minor grid lines, including opacity
+- changed: the 2D and 3D views use the selected grid colors. The workspace outline follows the major grid lines. Automatic cursor and dimension colors follow the canvas brightness
+- kept the previous dark gray background for the Dark theme and the black background for users who enabled Dark Canvas with a light interface
+
+Startup:
+- fixed: when opening a file from the Welcome screen, the workspace paints before the import starts to avoid a blank white window while loading a board
+
+Packaging:
+- removed the unused GDAL 3.13.3 wheel for Python 3.15 on 64-bit Windows
+
 31.12.2026
 
 Tcl and command line:
