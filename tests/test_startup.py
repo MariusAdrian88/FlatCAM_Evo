@@ -852,13 +852,23 @@ def test_cancel_and_missing_recent_keep_workspace_hidden_then_browse_reveals_bef
     filename = tmp_path / 'board.gbr'
     filename.write_text('board', encoding='utf-8')
     opened = []
+    painted = []
+    paint = type(app.ui).paintEvent
+
+    def paint_workspace(window, event):
+        paint(window, event)
+        painted.append(True)
+
+    monkeypatch.setattr(type(app.ui), 'paintEvent', paint_workspace)
+
     def open_board(path):
-        assert app.ui.isVisible()
-        opened.append(path)
+        opened.append((path, app.ui.isVisible(), bool(painted)))
     app.f_handlers.open_gerber.side_effect = open_board
     monkeypatch.setattr(QtWidgets.QFileDialog, 'getOpenFileName', lambda **kwargs: (str(filename), ''))
     welcome.browse_button.click()
-    assert opened == [str(filename)] and app.ui.isVisible() and not welcome.isVisible()
+    app.ui.grab()
+    qapp.processEvents()
+    assert opened == [(str(filename), True, True)] and not welcome.isVisible()
 
 
 @pytest.mark.parametrize('before_welcome', [False, True])

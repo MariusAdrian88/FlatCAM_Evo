@@ -211,6 +211,7 @@ class WelcomeDialog(QtWidgets.QDialog):
         super().__init__(None, QtCore.Qt.WindowType.Window | QtCore.Qt.WindowType.FramelessWindowHint)
         self.app = app
         self.setWindowTitle(_('Welcome to FlatCAM Evo'))
+        self._pending_open = None
         self.setWindowIcon(getattr(app.ui, 'app_icon', QtGui.QIcon(app.resource_location + '/app256.png')))
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_QuitOnClose, False)
         self.setObjectName('welcome_dialog')
@@ -469,13 +470,13 @@ class WelcomeDialog(QtWidgets.QDialog):
                         if os.path.isfile(dark_path):
                             icon_path = dark_path
                     icon = QtGui.QIcon(icon_path)
-                    pixmap = icon.pixmap(QtCore.QSize(18, 18), self.devicePixelRatioF())
-                    if not pixmap.isNull():
-                        painter = QtGui.QPainter(pixmap)
-                        painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_SourceIn)
-                        painter.fillRect(pixmap.rect(), QtGui.QColor(self.colors['accent']))
-                        painter.end()
-                        icon = QtGui.QIcon(pixmap)
+                pixmap = icon.pixmap(self.tree.iconSize(), self.devicePixelRatioF())
+                if not pixmap.isNull():
+                    painter = QtGui.QPainter(pixmap)
+                    painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_SourceIn)
+                    painter.fillRect(pixmap.rect(), QtGui.QColor(self.colors['accent']))
+                    painter.end()
+                    icon = QtGui.QIcon(pixmap)
                 item.setIcon(0, icon)
                 item.setToolTip(0, '%s (%s)' % (entry['title'], entry['ext']))
                 item.setSizeHint(0, QtCore.QSize(1, 34))
@@ -862,15 +863,36 @@ class WelcomeDialog(QtWidgets.QDialog):
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_('Failed to open folder'), folder))
 
     def open_file(self, filename):
+        if self._pending_open is not None:
+            return
         if not isinstance(filename, str) or not os.path.isfile(filename):
             self.app.inform.emit('[WARNING_NOTCL] %s' % _('File no longer available.'))
             return
         key = self.selected_key()
         if key is None or key == 'geometry':
             return
-        handlers = self.app.f_handlers
+        if getattr(self.app, '_startup_workspace_pending', False) is True:
+            # show() returns before Windows has painted the workspace. Keep this
+            # file ahead of external open requests until its import is dispatched.
+            self._pending_open = (key, filename)
+            self.app._open_busy = True
+            self.app.ui.installEventFilter(self)
+            self.decision.emit()
+            return
         self.decision.emit()
         self.hide()
+        self._dispatch_file(key, filename)
+
+    def _open_after_paint(self):
+        key, filename = self._pending_open
+        self._pending_open = None
+        try:
+            self._dispatch_file(key, filename)
+        finally:
+            self.app._open_request_done()
+
+    def _dispatch_file(self, key, filename):
+        handlers = self.app.f_handlers
         try:
             if key == 'project':
                 result = handlers.open_project(filename)
@@ -917,6 +939,12 @@ class WelcomeDialog(QtWidgets.QDialog):
         self.accept()
 
     def eventFilter(self, obj, event):
+        if obj is self.app.ui:
+            if event.type() == QtCore.QEvent.Type.Paint:
+                obj.removeEventFilter(self)
+                # The filter runs before paintEvent. Dispatch after it returns.
+                QtCore.QTimer.singleShot(0, self._open_after_paint)
+            return False
         if event.type() == QtCore.QEvent.Type.MouseButtonPress and event.button() == QtCore.Qt.MouseButton.LeftButton:
             handle = self.windowHandle()
             if handle is not None:
