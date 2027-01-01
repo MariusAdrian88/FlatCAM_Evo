@@ -238,6 +238,20 @@ class PreferencesUIManager(QtCore.QObject):
             "global_axis_color": self.ui.general_pref_form.general_app_set_group.axis_color_entry,
             "global_axis_width": self.ui.general_pref_form.general_app_set_group.axis_width_entry,
 
+            # Opt-in canvas grid options (issue #114)
+            "global_grid_snap_sync": self.ui.general_pref_form.general_app_set_group.grid_snap_sync_cb,
+            "global_grid_major_every": self.ui.general_pref_form.general_app_set_group.grid_major_every_spinner,
+            "global_grid_contrast": self.ui.general_pref_form.general_app_set_group.grid_contrast_spinner,
+            "global_grid_scaling_mode": self.ui.general_pref_form.general_app_set_group.grid_scaling_combo,
+            "global_origin_marker": self.ui.general_pref_form.general_app_set_group.origin_marker_cb,
+            "global_origin_stub_x_color": self.ui.general_pref_form.general_app_set_group.origin_stub_x_color_entry,
+            "global_origin_stub_y_color": self.ui.general_pref_form.general_app_set_group.origin_stub_y_color_entry,
+            "global_origin_stub_length": self.ui.general_pref_form.general_app_set_group.origin_stub_length_spinner,
+            "global_origin_ring_radius": self.ui.general_pref_form.general_app_set_group.origin_ring_radius_spinner,
+            "global_canvas_gradient": self.ui.general_pref_form.general_app_set_group.canvas_gradient_cb,
+            "global_canvas_gradient_top_color": self.ui.general_pref_form.general_app_set_group.canvas_gradient_top_color_entry,
+            "global_canvas_gradient_bottom_color": self.ui.general_pref_form.general_app_set_group.canvas_gradient_bottom_color_entry,
+
             "global_hud_position": self.ui.general_pref_form.general_app_set_group.hud_position_combo,
             "global_hud_text_color_enabled": self.ui.general_pref_form.general_app_set_group.hud_text_color_cb,
             "global_hud_text_color": self.ui.general_pref_form.general_app_set_group.hud_text_color_entry,

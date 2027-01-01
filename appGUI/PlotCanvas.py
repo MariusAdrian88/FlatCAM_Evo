@@ -28,6 +28,11 @@ if '_' not in builtins.__dict__:
 
 log = logging.getLogger('base')
 
+ORIGIN_STUB_PIXELS = 90
+ORIGIN_RING_RADIUS_PIXELS = 8
+ORIGIN_X_COLOR = '#D23B2E'
+ORIGIN_Y_COLOR = '#8DC63F'
+
 
 class PlotCanvas(QtCore.QObject, VisPyCanvas):
     """
@@ -136,6 +141,9 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
         self.grid.order = -1
         # no solid band at the edge when the workspace bounds the grid
         self.grid.border_width = 0
+        self.apply_grid_spacing()
+        # opt-in canvas background gradient (S14)
+        self.apply_canvas_gradient()
         # self.v_line = InfiniteLine(pos=0, color=(0.70, 0.3, 0.3, 0.8), vertical=True,
         #                            parent=self.view.scene)
 
@@ -240,6 +248,28 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
         # placed at each draw: a zoom, a pan and a resize move them too. 'first': like _flush_pan_on_draw
         self.events.draw.connect(self._place_axis_markers, position='first')
 
+        # Origin marker: constant-screen-size +X/+Y stubs and a ring at document (0,0)
+        self._origin_state = None
+        self.origin_stubs = Line(
+            pos=np.zeros((4, 2), dtype=np.float32),
+            color=np.array([Color(ORIGIN_X_COLOR).rgba, Color(ORIGIN_X_COLOR).rgba,
+                            Color(ORIGIN_Y_COLOR).rgba, Color(ORIGIN_Y_COLOR).rgba], dtype=np.float32),
+            connect='segments', method='gl', antialias=False, parent=self.central_widget)
+        self.origin_stubs.set_gl_state('translucent', depth_test=False)
+        self.origin_stubs.order = 10
+        self.origin_stubs.visible = False
+
+        theta = np.linspace(0, 2 * np.pi, 48, endpoint=True)
+        self._origin_ring_unit = np.column_stack((np.cos(theta), np.sin(theta))).astype(np.float32)
+        self.origin_ring = Line(pos=np.zeros((len(theta), 2), dtype=np.float32),
+                                color=Color(_database_option(self.fcapp, 'global_axis_color') or '#C28A3CFF').rgba,
+                                connect='strip', method='gl', antialias=False, width=2,
+                                parent=self.central_widget)
+        self.origin_ring.set_gl_state('translucent', depth_test=False)
+        self.origin_ring.order = 10
+        self.origin_ring.visible = False
+        self.events.draw.connect(self._place_origin_marker, position='first')
+
         # Parent container
         # self.container = container
 
@@ -301,6 +331,15 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
             if silent is None:
                 self.fcapp.inform[str, bool].emit(_("Axis disabled."), False)
 
+        self._origin_state = None
+        show_origin = bool(self.axis_enabled) and bool(_database_option(self.fcapp, 'global_origin_marker'))
+        if hasattr(self, 'origin_stubs'):
+            self.origin_stubs.visible = show_origin
+        if hasattr(self, 'origin_ring'):
+            self.origin_ring.visible = show_origin
+        if show_origin:
+            self.update()
+
     def apply_axis_color(self):
         self.fcapp.log.debug('PlotCanvas.apply_axis_color() -> axis color applied')
 
@@ -316,6 +355,8 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
 
             self.h_line._color = axis_color
             self.h_line._changed['color'] = True
+        if hasattr(self, '_origin_state'):
+            self._origin_state = None
 
     def apply_axis_width(self):
         width = _database_option(self.fcapp, 'global_axis_width')
@@ -471,6 +512,7 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
         if state:
             self.fcapp.options['global_grid_lines'] = True
             self.grid_lines_enabled = False
+            self.apply_grid_spacing()
             self.grid.visible = True
             if silent is None:
                 self.fcapp.inform[str, bool].emit(_("Grid enabled."), False)
@@ -482,6 +524,68 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
                 self.fcapp.inform[str, bool].emit(_("Grid disabled."), False)
 
         self.grid.update()
+
+    def apply_grid_spacing(self):
+        """Push the grid spacing (document units) and the grid options to the grid visual."""
+        snap_sync = bool(_database_option(self.fcapp, 'global_grid_snap_sync'))
+        gridx = _database_option(self.fcapp, 'global_gridx')
+        gridy = _database_option(self.fcapp, 'global_gridy')
+        try:
+            gridx = float(gridx)
+            gridy = float(gridy)
+        except (TypeError, ValueError):
+            gridx, gridy = 0.0, 0.0
+        if not (math.isfinite(gridx) and math.isfinite(gridy) and gridx > 0.0 and gridy > 0.0):
+            gridx, gridy = 0.0, 0.0
+        if snap_sync:
+            # S11: the minor step follows the snap grid and the grid renders two tiers
+            self.grid.set_snap_step(gridx, gridy)
+        else:
+            # S10: the 1.0 decimal path ignores the snap step
+            self.grid.set_snap_step(0.0, 0.0)
+        # S12: the 1/2/5 LOD ladder only when snap sync or the one_two_five mode is active
+        self.grid.set_scaling_mode(snap_sync or
+                                   _database_option(self.fcapp, 'global_grid_scaling_mode') == 'one_two_five')
+        major_every = _database_option(self.fcapp, 'global_grid_major_every')
+        try:
+            major_every = int(major_every)
+        except (TypeError, ValueError):
+            major_every = 10
+        self.grid.set_major_every(max(major_every, 1))
+        contrast = _database_option(self.fcapp, 'global_grid_contrast')
+        try:
+            contrast = float(contrast)
+        except (TypeError, ValueError):
+            contrast = 1.0
+        if not (math.isfinite(contrast) and contrast >= 0.0 and contrast < float('inf')):
+            contrast = 1.0
+        self.grid.set_contrast(contrast)
+
+    def apply_origin_marker(self):
+        """S13: the origin marker is opt-in (global_origin_marker) and follows the global_axis toggle."""
+        show_origin = bool(getattr(self, 'axis_enabled', False)) and \
+            bool(_database_option(self.fcapp, 'global_origin_marker'))
+        if hasattr(self, 'origin_stubs'):
+            self.origin_stubs.visible = show_origin
+        if hasattr(self, 'origin_ring'):
+            self.origin_ring.visible = show_origin
+        # force a re-place with the current options on the next draw
+        self._origin_state = None
+        if show_origin:
+            self.update()
+
+    def apply_canvas_gradient(self):
+        """S14: the canvas background gradient is opt-in (global_canvas_gradient); empty colors keep the theme gradient."""
+        if not hasattr(self, 'view_bg'):
+            return
+        top = _database_option(self.fcapp, 'global_canvas_gradient_top_color') or self._canvas_bg_top
+        bottom = _database_option(self.fcapp, 'global_canvas_gradient_bottom_color') or self._canvas_bg_bottom
+        try:
+            self.view_bg.set_colors(top, bottom)
+        except Exception:
+            self.view_bg.set_colors(self._canvas_bg_top, self._canvas_bg_bottom)
+        self.view_bg.visible = bool(_database_option(self.fcapp, 'global_canvas_gradient'))
+        self.update()
 
     def draw_workspace(self, workspace_size):
         """
@@ -508,6 +612,7 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
                                    antialias=True, method='agg', parent=self.view.scene)
         # the grid shows only inside the workspace
         self.grid.grid_bounds = (0, dims[0], 0, dims[1])
+        self.apply_grid_spacing()
 
         self.fcapp.ui.update_workspace_icon(workspace_size)
         self.fcapp.ui.wplace_label.set_value(workspace_size[:3])
@@ -524,6 +629,7 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
 
     def follow_units(self, old_units):
         """The project units changed: a shown workspace rectangle is drawn again in the new units."""
+        self.apply_grid_spacing()
         if _database_option(self.fcapp, 'global_workspace') is True:
             self.draw_workspace(workspace_size=_database_option(self.fcapp, "global_workspaceT"))
 
@@ -724,6 +830,70 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
             x, y, left, bottom, x_start, y_end, color = state
             self.axis_markers.set_data(
                 pos=np.array([(x, bottom), (x, y_end), (x_start, y), (left, y)], dtype=np.float32), color=color)
+
+    def _place_origin_marker(self, event=None):
+        if not getattr(self, 'axis_enabled', False) or \
+                not bool(_database_option(self.fcapp, 'global_origin_marker')):
+            if self._origin_state is not None:
+                self._origin_state = None
+                self.origin_stubs.visible = False
+                self.origin_ring.visible = False
+            return
+        try:
+            pixel = self.translate_coords_2((0.0, 0.0, 0.0))[:2]
+        except Exception:
+            log.debug("Origin marker: transform failed, hiding marker.")
+            self._origin_state = None
+            self.origin_stubs.visible = False
+            self.origin_ring.visible = False
+            return
+        px_x, px_y = float(pixel[0]), float(pixel[1])
+        if not (math.isfinite(px_x) and math.isfinite(px_y)):
+            log.debug("Origin marker: non-finite origin pixel, hiding marker.")
+            self._origin_state = None
+            self.origin_stubs.visible = False
+            self.origin_ring.visible = False
+            return
+        # center of the pixel: a 1-pixel-wide line stays sharp
+        x, y = math.floor(px_x) + 0.5, math.floor(px_y) + 0.5
+        ring_color = tuple(self.axis_rgba())
+        stub_x_color = _database_option(self.fcapp, 'global_origin_stub_x_color') or ORIGIN_X_COLOR
+        stub_y_color = _database_option(self.fcapp, 'global_origin_stub_y_color') or ORIGIN_Y_COLOR
+        stub_length = _database_option(self.fcapp, 'global_origin_stub_length')
+        try:
+            stub_length = float(stub_length)
+        except (TypeError, ValueError):
+            stub_length = float(ORIGIN_STUB_PIXELS)
+        if not (math.isfinite(stub_length) and stub_length > 0.0 and stub_length < float('inf')):
+            stub_length = float(ORIGIN_STUB_PIXELS)
+        ring_radius = _database_option(self.fcapp, 'global_origin_ring_radius')
+        try:
+            ring_radius = float(ring_radius)
+        except (TypeError, ValueError):
+            ring_radius = float(ORIGIN_RING_RADIUS_PIXELS)
+        if not (math.isfinite(ring_radius) and ring_radius > 0.0 and ring_radius < float('inf')):
+            ring_radius = float(ORIGIN_RING_RADIUS_PIXELS)
+        state = (x, y, ring_color, stub_x_color, stub_y_color, stub_length, ring_radius)
+        if state == self._origin_state:
+            return
+        self._origin_state = state
+        try:
+            stub_x_rgba = Color(stub_x_color).rgba
+        except Exception:
+            stub_x_rgba = Color(ORIGIN_X_COLOR).rgba
+        try:
+            stub_y_rgba = Color(stub_y_color).rgba
+        except Exception:
+            stub_y_rgba = Color(ORIGIN_Y_COLOR).rgba
+        stub_pos = np.array([(x, y), (x + stub_length, y),
+                             (x, y), (x, y - stub_length)], dtype=np.float32)
+        stub_color = np.array([stub_x_rgba, stub_x_rgba, stub_y_rgba, stub_y_rgba], dtype=np.float32)
+        self.origin_stubs.set_data(pos=stub_pos, color=stub_color)
+        ring = (self._origin_ring_unit * ring_radius +
+                np.array([x, y], dtype=np.float32)).astype(np.float32)
+        self.origin_ring.set_data(pos=ring, color=ring_color)
+        self.origin_stubs.visible = True
+        self.origin_ring.visible = True
 
     @property
     def cursor_color(self):

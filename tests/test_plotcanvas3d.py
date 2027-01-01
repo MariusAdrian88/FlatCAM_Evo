@@ -41,12 +41,45 @@ from appGUI.PlotCanvas3d import PlotCanvas3d
 from appGUI.PlotCanvas import PlotCanvas
 
 
+def grid_line_groups(image):
+    """Count the vertical grid-line groups of a rendered frame (columns away from the background)."""
+    bg = np.median(image.reshape(-1, 3), axis=0)
+    diff = np.max(np.abs(image.astype(float) - bg), axis=2)
+    col_strength = (diff > 10).sum(axis=0)
+    margin = int(image.shape[1] * 0.05)
+    view_cols = np.where(col_strength[margin:-margin] > (image.shape[0] * 0.20))[0] + margin
+    groups = []
+    for v in view_cols:
+        v = int(v)
+        if not groups or v != groups[-1][-1] + 1:
+            groups.append([v])
+        else:
+            groups[-1].append(v)
+    return groups
+
+
+def has_color(img, cx, cy, pred, radius=2):
+    """True when a pixel within radius of (cx, cy) satisfies pred."""
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            row = int(round(cy)) + dy
+            col = int(round(cx)) + dx
+            if 0 <= row < img.shape[0] and 0 <= col < img.shape[1] and pred(img[row, col]):
+                return True
+    return False
+
+
 class CanvasApp(QtCore.QObject):
+    inform = QtCore.pyqtSignal(str, bool)
+
     def __init__(self, units='MM', custom_cursor=True):
         super().__init__()
         self.ui = QtWidgets.QWidget()
+        self.ui.axis_status_label = QtWidgets.QLabel()
         self.pool = None
         self.app_units = units
+        self.defaults = {}
+        self.log = __import__('logging').getLogger('test')
         self.options = {
             'global_cursor_color_enabled': custom_cursor,
             'global_cursor_color': '#FF0000',
@@ -532,5 +565,628 @@ class TestPlotCanvas3d(unittest.TestCase):
         after = camera._scene_transform.map(pivot)
         np.testing.assert_allclose(after[:2] / after[3], before[:2] / before[3], atol=1e-5)
 
+    def test_2d_defaults_keep_the_1p0_canvas_look(self):
+        """With every new option at its factory default the 2D canvas keeps the 1.0 appearance (S10)."""
+        s = QtCore.QSettings("Open Source", "FlatCAM_EVO")
+        old_theme, old_dark = s.value('theme', None), s.value('dark_canvas', None)
+        s.setValue('theme', 'dark')
+        s.setValue('dark_canvas', True)
+        s.sync()
+        try:
+            fcapp = CanvasApp()
+            fcapp.options['global_axis_color'] = '#808080FF'
+            fcapp.options['global_gridx'] = 5.0
+            fcapp.options['global_gridy'] = 5.0
+            fcapp.cursor_color_3D = '#FF0000'
+            layout = QtWidgets.QVBoxLayout(fcapp.ui)
+            canvas = PlotCanvas(fcapp)
+            layout.addWidget(canvas.native)
+            self.addCleanup(canvas.close)
+            self.addCleanup(fcapp.ui.deleteLater)
+            canvas.size = (800, 600)
+            canvas.view.camera.aspect = 1
+            canvas.view.camera.rect = (0, 0, 50, 50)
+
+            def lum(rgb):
+                return float(0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2])
+
+            vx, vy = int(canvas.view.pos[0]), int(canvas.view.pos[1])
+            vw, vh = int(canvas.view.size[0]), int(canvas.view.size[1])
+            col = vx + vw // 2
+
+            # no gradient: the dark 1.0 background is the solid #202124, top to bottom
+            canvas.grid.visible = False
+            image = canvas.render()[:, :, :3].astype(np.float32)
+            top = lum(image[vy + int(vh * 0.15), col])
+            bot = lum(image[vy + int(vh * 0.85), col])
+            self.assertLess(abs(top - bot), 1.0, "the default canvas must not have a gradient")
+            np.testing.assert_allclose(image[vy + vh // 2, col], (0x20, 0x21, 0x24), atol=2.0)
+
+            # legacy decimal grid path: the 5.0 snap step is ignored while snap sync is off
+            canvas.grid.visible = True
+            canvas.grid.border_width = 0
+            canvas.grid.grid_bounds = (0, 50, 0, 50)
+            legacy_groups = len(grid_line_groups(canvas.render()[:, :, :3].astype(np.float32)))
+            fcapp.options['global_grid_snap_sync'] = True
+            canvas.apply_grid_spacing()
+            snap_groups = len(grid_line_groups(canvas.render()[:, :, :3].astype(np.float32)))
+            self.assertGreaterEqual(snap_groups, 9, "snap sync on should draw the snap-step tiers")
+            self.assertLess(legacy_groups, snap_groups,
+                            "the default grid must keep the 1.0 decimal path")
+
+            # no origin marker: the axes are on, but nothing new is drawn
+            canvas.on_toggle_axis(state=True, silent=True)
+            canvas._place_origin_marker()
+            image = canvas.render()[:, :, :3].astype(np.float32)
+            origin = canvas.translate_coords_2((0.0, 0.0, 0.0))[:2]
+            ox, oy = float(origin[0]), float(origin[1])
+            is_red = lambda p: float(p[0]) > float(p[1]) + 40 and float(p[0]) > float(p[2]) + 40
+            is_green = lambda p: float(p[1]) > float(p[0]) + 20 and float(p[1]) > float(p[2]) + 20
+            bg = np.median(image.reshape(-1, 3), axis=0)
+            is_visible = lambda p: float(np.max(np.abs(p - bg))) > 20
+            self.assertFalse(has_color(image, ox + 20, oy, is_red),
+                             "the default canvas must not draw the origin stubs")
+            self.assertFalse(has_color(image, ox, oy - 20, is_green),
+                             "the default canvas must not draw the origin stubs")
+            self.assertFalse(has_color(image, ox - 4, oy - 4, is_visible),
+                             "the default canvas must not draw the origin ring")
+        finally:
+            if old_theme is None:
+                s.remove('theme')
+            else:
+                s.setValue('theme', old_theme)
+            if old_dark is None:
+                s.remove('dark_canvas')
+            else:
+                s.setValue('dark_canvas', old_dark)
+            s.sync()
+
+    def test_2d_major_every_is_configurable(self):
+        """global_grid_major_every sets how many minor steps separate the major lines (S12)."""
+        fcapp = CanvasApp()
+        fcapp.options['global_axis_color'] = '#808080FF'
+        fcapp.options['global_grid_snap_sync'] = True
+        fcapp.options['global_gridx'] = 5.0
+        fcapp.options['global_gridy'] = 5.0
+        fcapp.options['global_grid_major_every'] = 2
+        fcapp.cursor_color_3D = '#FF0000'
+        layout = QtWidgets.QVBoxLayout(fcapp.ui)
+        canvas = PlotCanvas(fcapp)
+        layout.addWidget(canvas.native)
+        self.addCleanup(canvas.close)
+        self.addCleanup(fcapp.ui.deleteLater)
+        canvas.size = (800, 600)
+        canvas.view.camera.aspect = 1
+        canvas.view.camera.rect = (0, 0, 50, 50)
+        canvas.grid.visible = True
+        canvas.grid.border_width = 0
+        canvas.grid.grid_bounds = (0, 50, 0, 50)
+        canvas.apply_grid_spacing()
+
+        def line_diff(doc_x):
+            """Largest distance from the background of the vertical grid line at doc_x (theme independent)."""
+            image = canvas.render()[:, :, :3].astype(np.float32)
+            bg = np.median(image.reshape(-1, 3), axis=0)
+            p = canvas.translate_coords_2((doc_x, 22.5, 0.0))[:2]
+            row, col = int(round(p[1])), int(round(p[0]))
+            box = image[max(0, row - 2):row + 3, max(0, col - 1):col + 2, :].reshape(-1, 3)
+            return float(np.max(np.abs(box - bg)))
+
+        # major every 2 minor steps: the 20-unit line is major, the 15- and 25-unit lines are minor
+        self.assertGreater(line_diff(20.0), line_diff(15.0))
+        self.assertGreater(line_diff(20.0), line_diff(25.0))
+
+        # the default major every 10 leaves 15, 20 and 25 minor: the option changes the rendering
+        fcapp.options['global_grid_major_every'] = 10
+        canvas.apply_grid_spacing()
+        self.assertLess(abs(line_diff(20.0) - line_diff(15.0)), 2.0)
+
+    def test_2d_grid_contrast_multiplier_changes_the_rendered_grid(self):
+        """global_grid_contrast scales the grid line alpha; 1.0 keeps the default look (S12)."""
+        s = QtCore.QSettings("Open Source", "FlatCAM_EVO")
+        old_theme, old_dark = s.value('theme', None), s.value('dark_canvas', None)
+        s.setValue('theme', 'dark')
+        s.setValue('dark_canvas', True)
+        s.sync()
+        try:
+            fcapp = CanvasApp()
+            fcapp.options['global_axis_color'] = '#808080FF'
+            fcapp.options['global_grid_snap_sync'] = True
+            fcapp.options['global_gridx'] = 5.0
+            fcapp.options['global_gridy'] = 5.0
+            fcapp.cursor_color_3D = '#FF0000'
+            layout = QtWidgets.QVBoxLayout(fcapp.ui)
+            canvas = PlotCanvas(fcapp)
+            layout.addWidget(canvas.native)
+            self.addCleanup(canvas.close)
+            self.addCleanup(fcapp.ui.deleteLater)
+            canvas.size = (800, 600)
+            canvas.view.camera.aspect = 1
+            canvas.view.camera.rect = (0, 0, 50, 50)
+            canvas.grid.visible = True
+            canvas.grid.border_width = 0
+            canvas.grid.grid_bounds = (0, 50, 0, 50)
+            canvas.apply_grid_spacing()
+
+            def line_diff(doc_x):
+                image = canvas.render()[:, :, :3].astype(np.float32)
+                bg = np.median(image.reshape(-1, 3), axis=0)
+                p = canvas.translate_coords_2((doc_x, 22.5, 0.0))[:2]
+                row, col = int(round(p[1])), int(round(p[0]))
+                box = image[max(0, row - 2):row + 3, max(0, col - 1):col + 2, :].reshape(-1, 3)
+                return float(np.max(np.abs(box - bg)))
+
+            base = line_diff(20.0)
+            fcapp.options['global_grid_contrast'] = 2.0
+            canvas.apply_grid_spacing()
+            doubled = line_diff(20.0)
+            self.assertGreater(doubled, base + 2.0, "contrast 2.0 should brighten the grid lines")
+            self.assertLess(doubled, base * 3.0, "contrast 2.0 should not saturate the grid lines")
+
+            fcapp.options['global_grid_contrast'] = 0.0
+            canvas.apply_grid_spacing()
+            self.assertLess(line_diff(20.0), 1.0, "contrast 0.0 should hide the grid lines")
+        finally:
+            if old_theme is None:
+                s.remove('theme')
+            else:
+                s.setValue('theme', old_theme)
+            if old_dark is None:
+                s.remove('dark_canvas')
+            else:
+                s.setValue('dark_canvas', old_dark)
+            s.sync()
+
+    def test_2d_scaling_mode_one_two_five_changes_the_decimal_grid(self):
+        """global_grid_scaling_mode 'one_two_five' selects the 1/2/5 step ladder (S12)."""
+        fcapp = CanvasApp()
+        fcapp.options['global_axis_color'] = '#808080FF'
+        fcapp.options['global_gridx'] = 5.0
+        fcapp.options['global_gridy'] = 5.0
+        fcapp.cursor_color_3D = '#FF0000'
+        layout = QtWidgets.QVBoxLayout(fcapp.ui)
+        canvas = PlotCanvas(fcapp)
+        layout.addWidget(canvas.native)
+        self.addCleanup(canvas.close)
+        self.addCleanup(fcapp.ui.deleteLater)
+        canvas.size = (800, 600)
+        canvas.view.camera.aspect = 1
+        canvas.view.camera.rect = (0, 0, 50, 50)
+        canvas.grid.visible = True
+        canvas.grid.border_width = 0
+        canvas.grid.grid_bounds = (0, 50, 0, 50)
+        canvas.apply_grid_spacing()
+
+        def line_diff(doc_x):
+            image = canvas.render()[:, :, :3].astype(np.float32)
+            bg = np.median(image.reshape(-1, 3), axis=0)
+            p = canvas.translate_coords_2((doc_x, 22.5, 0.0))[:2]
+            row, col = int(round(p[1])), int(round(p[0]))
+            box = image[max(0, row - 2):row + 3, max(0, col - 1):col + 2, :].reshape(-1, 3)
+            return float(np.max(np.abs(box - bg)))
+
+        # at this zoom the decimal ladder's densest level is 10 units: no line at x=5;
+        # the 1/2/5 ladder picks a 5-unit step: a line appears at x=5
+        canvas.view.camera.rect = (0, 0, 150, 150)
+        self.assertLess(line_diff(5.0), 2.0)
+        fcapp.options['global_grid_scaling_mode'] = 'one_two_five'
+        canvas.apply_grid_spacing()
+        self.assertGreater(line_diff(5.0), 2.0,
+                           "one_two_five should draw the 1/2/5 ladder step near x=5")
+
+    def test_2d_origin_marker_option_controls_stubs_colors_and_dimensions(self):
+        """global_origin_marker enables the stubs and ring; their colors and dimensions are configurable (S13)."""
+        fcapp = CanvasApp()
+        fcapp.options['global_axis_color'] = '#808080FF'
+        fcapp.options['global_gridx'] = 1.0
+        fcapp.options['global_gridy'] = 1.0
+        fcapp.options['global_origin_marker'] = True
+        fcapp.options['global_origin_stub_x_color'] = '#0000FFFF'
+        fcapp.options['global_origin_stub_y_color'] = '#FF00FFFF'
+        fcapp.options['global_origin_stub_length'] = 40
+        fcapp.options['global_origin_ring_radius'] = 16
+        fcapp.cursor_color_3D = '#FF0000'
+        layout = QtWidgets.QVBoxLayout(fcapp.ui)
+        canvas = PlotCanvas(fcapp)
+        layout.addWidget(canvas.native)
+        self.addCleanup(canvas.close)
+        self.addCleanup(fcapp.ui.deleteLater)
+        canvas.size = (800, 600)
+        canvas.view.camera.aspect = 1
+        canvas.view.camera.rect = (-20, -20, 100, 100)
+        canvas.grid.visible = False
+        canvas.on_toggle_axis(state=True, silent=True)
+        canvas._place_origin_marker()
+        image = canvas.render()[:, :, :3].astype(np.float32)
+
+        origin = canvas.translate_coords_2((0.0, 0.0, 0.0))[:2]
+        ox, oy = float(origin[0]), float(origin[1])
+        bg = np.median(image.reshape(-1, 3), axis=0)
+        is_visible = lambda p: float(np.max(np.abs(p - bg))) > 20
+        is_red = lambda p: float(p[0]) > float(p[1]) + 40 and float(p[0]) > float(p[2]) + 40
+        is_green = lambda p: float(p[1]) > float(p[0]) + 20 and float(p[1]) > float(p[2]) + 20
+        is_blue = lambda p: float(p[2]) > float(p[0]) + 40 and float(p[2]) > float(p[1]) + 40
+        is_magenta = lambda p: float(p[0]) > float(p[1]) + 40 and float(p[2]) > float(p[1]) + 40
+
+        # the configured stub colors replace the defaults
+        self.assertTrue(has_color(image, ox + 20, oy, is_blue), "missing blue +X origin stub")
+        self.assertTrue(has_color(image, ox, oy - 20, is_magenta), "missing magenta +Y origin stub")
+        self.assertFalse(has_color(image, ox + 20, oy, is_red), "default red stub still drawn")
+        self.assertFalse(has_color(image, ox, oy - 20, is_green), "default green stub still drawn")
+
+        # the stub length is configurable: 40 px stub, nothing at 60 px
+        self.assertTrue(has_color(image, ox + 35, oy, is_blue), "missing stub near the configured 40 px length")
+        self.assertFalse(has_color(image, ox + 60, oy, is_blue), "stub longer than the configured 40 px")
+
+        # the ring radius is configurable: visible on the 16 px ring (diagonal, off the axes), nothing at 8 px
+        self.assertTrue(has_color(image, ox - 11, oy - 11, is_visible), "missing ring near the configured radius")
+        self.assertFalse(has_color(image, ox - 6, oy - 6, is_visible), "ring smaller than the configured radius")
+
+    def test_2d_grid_snap_step_two_tiers_and_lod(self):
+        fcapp = CanvasApp()
+        fcapp.options['global_axis_color'] = '#808080FF'
+        fcapp.options['global_gridx'] = 5.0
+        fcapp.options['global_gridy'] = 5.0
+        # opt-in two-tier snap grid (S11); the gradient background is what the group and strength
+        # thresholds below were tuned against (minor lines sit just above the diff>10 cut)
+        fcapp.options['global_grid_snap_sync'] = True
+        fcapp.options['global_grid_major_every'] = 5
+        fcapp.options['global_canvas_gradient'] = True
+        fcapp.cursor_color_3D = '#FF0000'
+        layout = QtWidgets.QVBoxLayout(fcapp.ui)
+        canvas = PlotCanvas(fcapp)
+        layout.addWidget(canvas.native)
+        self.addCleanup(canvas.close)
+        self.addCleanup(fcapp.ui.deleteLater)
+        canvas.size = (800, 600)
+        canvas.view.camera.aspect = 1
+        canvas.view.camera.rect = (0, 0, 50, 50)
+        canvas.grid.visible = True
+        canvas.grid.border_width = 0
+        canvas.grid.grid_bounds = (0, 50, 0, 50)
+        canvas.apply_grid_spacing()
+        image = canvas.render()[:, :, :3].astype(np.float32)
+
+        groups = grid_line_groups(image)
+
+        # snap step 5 over 0-50 => 11 lines per axis (0,5,...,50), minus edge/bounds clipping
+        self.assertGreaterEqual(len(groups), 9, "minor grid lines missing at snap step")
+
+        # major every 5 minor steps: 25-unit lines brighter than 20/30-unit neighbours
+        interior = groups[1:-1] if len(groups) > 2 else groups
+        bg = np.median(image.reshape(-1, 3), axis=0)
+        diff = np.max(np.abs(image.astype(float) - bg), axis=2)
+        col_strength = (diff > 10).sum(axis=0)
+        strengths = [float(col_strength[int(np.mean(g))]) for g in interior]
+        self.assertGreater(max(strengths), min(strengths) * 1.15,
+                           "major grid line should be brighter than minor")
+
+        # LOD: zoomed way out the grid keeps the background clean (no dense alias pattern)
+        canvas.grid.grid_bounds = None
+        canvas.grid.visible = True
+        canvas.view.camera.rect = (0, 0, 100000, 100000)
+        image_far = canvas.render()[:, :, :3].astype(np.float32)
+        canvas.grid.visible = False
+        image_far_off = canvas.render()[:, :, :3].astype(np.float32)
+        canvas.grid.visible = True
+        diff_far = np.max(np.abs(image_far - image_far_off), axis=2)
+        self.assertLess(float((diff_far > 10).mean()), 0.30,
+                        "zoomed-out grid should not form a dense alias pattern")
+
+    def test_2d_grid_snap_step_rejects_nonfinite_and_nonpositive(self):
+        canvas = self.make_2d_canvas()
+        canvas.view.camera.aspect = 1
+        canvas.view.camera.rect = (0, 0, 50, 50)
+        canvas.grid.visible = True
+        canvas.grid.border_width = 0
+        canvas.grid.grid_bounds = (0, 50, 0, 50)
+        # the gradient background keeps the minor lines above the group threshold (see two_tiers)
+        canvas.view_bg.visible = True
+
+        def line_group_count():
+            return len(grid_line_groups(canvas.render()[:, :, :3].astype(np.float32)))
+
+        legacy_groups = line_group_count()
+        canvas.grid.set_snap_step(5.0, 5.0)
+        snap_groups = line_group_count()
+        self.assertGreaterEqual(snap_groups, 9)
+        self.assertLess(legacy_groups, snap_groups)
+
+        for bad_x, bad_y in ((float('inf'), 5.0), (5.0, float('nan')), (-1.0, 5.0)):
+            canvas.grid.set_snap_step(bad_x, bad_y)
+            self.assertEqual(line_group_count(), legacy_groups,
+                             "invalid snap step %r,%r should fall back to legacy grid" % (bad_x, bad_y))
+
+    def test_2d_canvas_background_vertical_gradient(self):
+        s = QtCore.QSettings("Open Source", "FlatCAM_EVO")
+        old_theme, old_dark = s.value('theme', None), s.value('dark_canvas', None)
+        s.setValue('theme', 'dark')
+        s.setValue('dark_canvas', True)
+        s.sync()
+        try:
+            fcapp = CanvasApp()
+            fcapp.options['global_axis_color'] = '#808080FF'
+            fcapp.options['global_gridx'] = 5.0
+            fcapp.options['global_gridy'] = 5.0
+            fcapp.options['global_canvas_gradient'] = True
+            fcapp.cursor_color_3D = '#FF0000'
+            layout = QtWidgets.QVBoxLayout(fcapp.ui)
+            canvas = PlotCanvas(fcapp)
+            layout.addWidget(canvas.native)
+            self.addCleanup(canvas.close)
+            self.addCleanup(fcapp.ui.deleteLater)
+            canvas.size = (800, 600)
+            canvas.view.camera.aspect = 1
+            canvas.view.camera.rect = (0, 0, 50, 50)
+            canvas.grid.visible = False
+            image = canvas.render()[:, :, :3].astype(np.float32)
+
+            def lum(rgb):
+                return float(0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2])
+
+            vx, vy = int(canvas.view.pos[0]), int(canvas.view.pos[1])
+            vw, vh = int(canvas.view.size[0]), int(canvas.view.size[1])
+            col = vx + vw // 2
+            top = lum(image[vy + int(vh * 0.15), col])
+            mid = lum(image[vy + int(vh * 0.50), col])
+            bot = lum(image[vy + int(vh * 0.85), col])
+            self.assertGreater(top, bot + 2.0)
+            self.assertGreater(mid, bot - 1.0)
+            self.assertLess(mid, top + 1.0)
+
+            # stays vertical after pan/zoom (screen space, not document space)
+            canvas.view.camera.rect = (10, 10, 30, 30)
+            image2 = canvas.render()[:, :, :3].astype(np.float32)
+            top2 = lum(image2[vy + int(vh * 0.15), col])
+            bot2 = lum(image2[vy + int(vh * 0.85), col])
+            self.assertGreater(top2, bot2 + 2.0)
+        finally:
+            if old_theme is None:
+                s.remove('theme')
+            else:
+                s.setValue('theme', old_theme)
+            if old_dark is None:
+                s.remove('dark_canvas')
+            else:
+                s.setValue('dark_canvas', old_dark)
+            s.sync()
+
+    def test_2d_grid_contrast_bands_dark_canvas(self):
+        s = QtCore.QSettings("Open Source", "FlatCAM_EVO")
+        old_theme, old_dark = s.value('theme', None), s.value('dark_canvas', None)
+        s.setValue('theme', 'dark')
+        s.setValue('dark_canvas', True)
+        s.sync()
+        try:
+            fcapp = CanvasApp()
+            fcapp.options['global_axis_color'] = '#808080FF'
+            fcapp.options['global_gridx'] = 5.0
+            fcapp.options['global_gridy'] = 5.0
+            fcapp.options['global_grid_snap_sync'] = True
+            # major every 5 minor steps puts a major line at the sampled x=25; the gradient
+            # background is what the S8 luminance bands below were measured against
+            fcapp.options['global_grid_major_every'] = 5
+            fcapp.options['global_canvas_gradient'] = True
+            fcapp.cursor_color_3D = '#FF0000'
+            layout = QtWidgets.QVBoxLayout(fcapp.ui)
+            canvas = PlotCanvas(fcapp)
+            layout.addWidget(canvas.native)
+            self.addCleanup(canvas.close)
+            self.addCleanup(fcapp.ui.deleteLater)
+            canvas.size = (800, 600)
+            canvas.view.camera.aspect = 1
+            canvas.view.camera.rect = (0, 0, 50, 50)
+            canvas.grid.visible = True
+            canvas.grid.border_width = 0
+            canvas.grid.grid_bounds = (0, 50, 0, 50)
+            canvas.apply_grid_spacing()
+            canvas.grid.set_snap_step(5.0, 5.0)
+            image = canvas.render()[:, :, :3].astype(np.float32)
+
+            def lum(rgb):
+                return float(0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2])
+
+            def sample_max(doc_x, doc_y):
+                p = canvas.translate_coords_2((doc_x, doc_y, 0.0))[:2]
+                row = max(0, min(image.shape[0] - 1, int(round(p[1]))))
+                col = max(0, min(image.shape[1] - 1, int(round(p[0]))))
+                best = image[row, col]
+                for dy in range(-2, 3):
+                    for dx in range(-2, 3):
+                        r = max(0, min(image.shape[0] - 1, row + dy))
+                        c = max(0, min(image.shape[1] - 1, col + dx))
+                        if lum(image[r, c]) > lum(best):
+                            best = image[r, c]
+                return best
+
+            def sample_min(doc_x, doc_y):
+                p = canvas.translate_coords_2((doc_x, doc_y, 0.0))[:2]
+                row = max(0, min(image.shape[0] - 1, int(round(p[1]))))
+                col = max(0, min(image.shape[1] - 1, int(round(p[0]))))
+                best = image[row, col]
+                for dy in range(-2, 3):
+                    for dx in range(-2, 3):
+                        r = max(0, min(image.shape[0] - 1, row + dy))
+                        c = max(0, min(image.shape[1] - 1, col + dx))
+                        if lum(image[r, c]) < lum(best):
+                            best = image[r, c]
+                return best
+
+            major = lum(sample_max(25.0, 22.5))
+            minor = lum(sample_max(20.0, 22.5))
+            bg = lum(sample_min(22.5, 22.5))
+            minor_delta = minor - bg
+            major_delta = major - bg
+            self.assertGreaterEqual(minor_delta, 6.0)
+            self.assertLessEqual(minor_delta, 10.0)
+            self.assertGreaterEqual(major_delta, 12.0)
+            self.assertLessEqual(major_delta, 20.0)
+            self.assertGreater(major, minor)
+        finally:
+            if old_theme is None:
+                s.remove('theme')
+            else:
+                s.setValue('theme', old_theme)
+            if old_dark is None:
+                s.remove('dark_canvas')
+            else:
+                s.setValue('dark_canvas', old_dark)
+            s.sync()
+
+    def test_2d_origin_marker_hides_on_nonfinite_or_failed_transform(self):
+        fcapp = CanvasApp()
+        fcapp.options['global_axis_color'] = '#808080FF'
+        fcapp.options['global_gridx'] = 1.0
+        fcapp.options['global_gridy'] = 1.0
+        fcapp.options['global_origin_marker'] = True
+        fcapp.cursor_color_3D = '#FF0000'
+        layout = QtWidgets.QVBoxLayout(fcapp.ui)
+        canvas = PlotCanvas(fcapp)
+        layout.addWidget(canvas.native)
+        self.addCleanup(canvas.close)
+        self.addCleanup(fcapp.ui.deleteLater)
+        canvas.size = (800, 600)
+        canvas.view.camera.aspect = 1
+        canvas.view.camera.rect = (-20, -20, 100, 100)
+        canvas.on_toggle_axis(state=True, silent=True)
+        canvas._place_origin_marker()
+        self.assertTrue(canvas.origin_stubs.visible)
+        self.assertIsNotNone(canvas._origin_state)
+
+        original = canvas.translate_coords_2
+        canvas.translate_coords_2 = lambda pos: (float('inf'), 0.0, 0.0)
+        canvas._place_origin_marker()  # must not raise
+        self.assertFalse(canvas.origin_stubs.visible)
+        self.assertFalse(canvas.origin_ring.visible)
+        self.assertIsNone(canvas._origin_state)
+
+        # a transform exception also hides a stale marker
+        canvas.translate_coords_2 = original
+        canvas.on_toggle_axis(state=True, silent=True)
+        canvas._place_origin_marker()
+        self.assertTrue(canvas.origin_stubs.visible)
+
+        def boom(pos):
+            raise RuntimeError("boom")
+
+        canvas.translate_coords_2 = boom
+        canvas._place_origin_marker()  # must not raise
+        self.assertFalse(canvas.origin_stubs.visible)
+        self.assertFalse(canvas.origin_ring.visible)
+        self.assertIsNone(canvas._origin_state)
+
+    def test_2d_origin_axes_stubs_and_ring_toggle(self):
+        from appGUI.PlotCanvas import ORIGIN_STUB_PIXELS
+
+        fcapp = CanvasApp()
+        fcapp.options['global_axis_color'] = '#808080FF'
+        fcapp.options['global_gridx'] = 1.0
+        fcapp.options['global_gridy'] = 1.0
+        fcapp.options['global_origin_marker'] = True
+        fcapp.cursor_color_3D = '#FF0000'
+        layout = QtWidgets.QVBoxLayout(fcapp.ui)
+        canvas = PlotCanvas(fcapp)
+        layout.addWidget(canvas.native)
+        self.addCleanup(canvas.close)
+        self.addCleanup(fcapp.ui.deleteLater)
+        canvas.size = (800, 600)
+        canvas.view.camera.aspect = 1
+        canvas.view.camera.rect = (-20, -20, 100, 100)
+        canvas.on_toggle_axis(state=True, silent=True)
+        canvas._place_origin_marker()
+        image = canvas.render()[:, :, :3].astype(np.float32)
+
+        origin = canvas.translate_coords_2((0.0, 0.0, 0.0))[:2]
+        ox, oy = float(origin[0]), float(origin[1])
+
+        def sample(img, cx, cy, radius=2):
+            for dy in range(-radius, radius + 1):
+                for dx in range(-radius, radius + 1):
+                    row = int(round(cy)) + dy
+                    col = int(round(cx)) + dx
+                    if 0 <= row < img.shape[0] and 0 <= col < img.shape[1]:
+                        yield img[row, col]
+
+        def has_color(img, cx, cy, pred, radius=2):
+            return any(pred(p) for p in sample(img, cx, cy, radius))
+
+        is_red = lambda p: float(p[0]) > float(p[1]) + 40 and float(p[0]) > float(p[2]) + 40
+        is_green = lambda p: float(p[1]) > float(p[0]) + 20 and float(p[1]) > float(p[2]) + 20
+        bg = np.median(image.reshape(-1, 3), axis=0)
+        is_visible = lambda p: float(np.max(np.abs(p - bg))) > 20
+
+        # +X stub is red (to the right of origin, outside the ring)
+        self.assertTrue(has_color(image, ox + 20, oy, is_red), "missing red +X origin stub")
+        # +Y stub is green (above origin in doc coords = smaller canvas y)
+        self.assertTrue(has_color(image, ox, oy - 20, is_green), "missing green +Y origin stub")
+        # ring is visible (diagonal point, off the axis lines and off the stubs)
+        self.assertTrue(has_color(image, ox - 4, oy - 4, is_visible), "missing origin ring")
+        # ring diameter about 16 px (radius 8)
+        self.assertTrue(has_color(image, ox - 6, oy - 6, is_visible), "ring missing near radius 8")
+        self.assertTrue(has_color(image, ox + 6, oy - 6, is_visible), "ring missing near radius 8")
+
+        # constant screen length across zoom
+        def red_stub_length(img, origin_x, origin_y):
+            row0 = int(round(origin_y))
+            start_col = int(round(origin_x)) + 1
+            best = 0
+            for row in range(row0 - 1, row0 + 2):
+                length = 0
+                gap = 0
+                for col in range(start_col, min(img.shape[1], start_col + ORIGIN_STUB_PIXELS * 3)):
+                    if 0 <= row < img.shape[0] and is_red(img[row, col]):
+                        length += 1
+                        gap = 0
+                    elif length > 0:
+                        gap += 1
+                        if gap > 2:
+                            break
+                best = max(best, length)
+            return best
+
+        len_a = red_stub_length(image, ox, oy)
+
+        canvas.view.camera.rect = (-5, -5, 20, 20)
+        canvas._place_origin_marker()
+        image_zoom = canvas.render()[:, :, :3].astype(np.float32)
+        origin_z = canvas.translate_coords_2((0.0, 0.0, 0.0))[:2]
+        ozx, ozy = float(origin_z[0]), float(origin_z[1])
+        len_b = red_stub_length(image_zoom, ozx, ozy)
+        for name, length in (('zoomed-out', len_a), ('zoomed-in', len_b)):
+            self.assertGreaterEqual(length, ORIGIN_STUB_PIXELS - 6, name)
+            self.assertLessEqual(length, ORIGIN_STUB_PIXELS + 6, name)
+
+        # toggling axes off hides stubs and ring
+        canvas.view.camera.rect = (-20, -20, 100, 100)
+        canvas._place_origin_marker()
+        image = canvas.render()[:, :, :3].astype(np.float32)
+        origin = canvas.translate_coords_2((0.0, 0.0, 0.0))[:2]
+        ox, oy = float(origin[0]), float(origin[1])
+        canvas.on_toggle_axis(state=False, silent=True)
+        image_off = canvas.render()[:, :, :3].astype(np.float32)
+        self.assertFalse(has_color(image_off, ox + 20, oy, is_red), "+X stub still visible after axis off")
+        self.assertFalse(has_color(image_off, ox, oy - 20, is_green), "+Y stub still visible after axis off")
+        self.assertFalse(has_color(image_off, ox - 4, oy - 4, is_visible), "ring still visible after axis off")
+
+        # toggling back on restores stubs and ring
+        canvas.on_toggle_axis(state=True, silent=True)
+        canvas._place_origin_marker()
+        image_on = canvas.render()[:, :, :3].astype(np.float32)
+        self.assertTrue(has_color(image_on, ox + 20, oy, is_red), "missing red +X stub after re-enable")
+        self.assertTrue(has_color(image_on, ox, oy - 20, is_green), "missing green +Y stub after re-enable")
+        self.assertTrue(has_color(image_on, ox - 4, oy - 4, is_visible), "missing ring after re-enable")
+
+        # changing axis color updates the ring color
+        is_gray = lambda p: abs(float(p[0]) - 128) < 30 and abs(float(p[1]) - 128) < 30 and abs(float(p[2]) - 128) < 30
+        is_blue = lambda p: float(p[2]) > float(p[0]) + 40 and float(p[2]) > float(p[1]) + 40
+        self.assertTrue(has_color(image_on, ox - 4, oy - 4, is_gray), "ring should start in axis (gray) color")
+        canvas.fcapp.options['global_axis_color'] = '#0000FFFF'
+        canvas.apply_axis_color()
+        canvas._place_origin_marker()
+        image_blue = canvas.render()[:, :, :3].astype(np.float32)
+        self.assertTrue(has_color(image_blue, ox - 4, oy - 4, is_blue), "ring did not switch to new axis color")
+        self.assertFalse(has_color(image_blue, ox - 4, oy - 4, is_gray), "ring kept old axis color")
+
 if __name__ == '__main__':
     unittest.main()
+

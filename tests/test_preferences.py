@@ -4054,3 +4054,40 @@ def test_show_app_log_reports_real_open_result(tmp_path, monkeypatch, subtests):
             if opened:
                 assert opened[0].isLocalFile()
                 assert os.path.normpath(opened[0].toLocalFile()) == str(path)
+
+
+def test_canvas_grid_options_round_trip_with_1p0_defaults(tmp_path):
+    """The opt-in canvas options (issue #114) keep the 1.0 defaults and survive a save/load round trip."""
+    defaults = AppDefaults(beta=False, version="1.0")
+    # the factory defaults keep the 1.0 appearance and behaviour
+    assert defaults['global_axis_color'] == '#AA0000FF'
+    assert defaults['global_grid_snap_sync'] is False
+    assert defaults['global_grid_major_every'] == 10
+    assert defaults['global_grid_contrast'] == pytest.approx(1.0)
+    assert defaults['global_grid_scaling_mode'] == 'decimal'
+    assert defaults['global_origin_marker'] is False
+    assert defaults['global_origin_stub_x_color'] == '#D23B2E'
+    assert defaults['global_origin_stub_y_color'] == '#8DC63F'
+    assert defaults['global_origin_stub_length'] == 90
+    assert defaults['global_origin_ring_radius'] == 8
+    assert defaults['global_canvas_gradient'] is False
+    assert defaults['global_canvas_gradient_top_color'] == ''
+    assert defaults['global_canvas_gradient_bottom_color'] == ''
+
+    values = {'global_grid_snap_sync': True, 'global_grid_major_every': 4, 'global_grid_contrast': 1.5,
+              'global_grid_scaling_mode': 'one_two_five', 'global_origin_marker': True,
+              'global_origin_stub_x_color': '#123456FF', 'global_origin_stub_y_color': '#654321FF',
+              'global_origin_stub_length': 120, 'global_origin_ring_radius': 12,
+              'global_canvas_gradient': True, 'global_canvas_gradient_top_color': '#112233FF',
+              'global_canvas_gradient_bottom_color': '#445566FF'}
+    for key, value in values.items():
+        defaults[key] = value
+    filename = tmp_path / 'current_defaults.FlatConfig'
+    defaults.write(str(filename))
+
+    loaded = AppDefaults(beta=False, version="2.0")
+    loaded.load(str(filename), FakeSignal())
+    for key, value in values.items():
+        assert loaded[key] == value, key
+    # an untouched option keeps its factory value after the round trip
+    assert loaded['global_axis_color'] == '#AA0000FF'
