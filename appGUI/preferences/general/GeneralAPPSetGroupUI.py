@@ -85,38 +85,30 @@ class GeneralAPPSetGroupUI(OptionsGroupUI):
         grids_grid.addWidget(self.snap_max_label, 6, 0)
         grids_grid.addWidget(self.snap_max_dist_entry, 6, 1)
 
-        # Opt-in canvas grid upgrades (issue #114); off by default the 1.0 decimal grid is kept
-        self.grid_snap_sync_cb = FCCheckBox('%s' % _('Snap sync'))
+        # Grid lines
+        self.grid_snap_sync_cb = FCCheckBox('%s' % _('Follow the snap grid'))
         self.grid_snap_sync_cb.setToolTip(
-            _("Tie the 2D grid minor step to the snap grid and draw a major line\n"
-              "every selected number of minor steps."))
+            _("The grid lines of the 2D canvas show the steps that the cursor snaps to.\n"
+              "If the steps are too close on the screen, only a part of them is shown."))
         grids_grid.addWidget(self.grid_snap_sync_cb, 8, 0, 1, 2)
 
         self.grid_major_every_lbl = FCLabel('%s:' % _('Major every'))
         self.grid_major_every_lbl.setToolTip(
-            _("Number of minor steps between two major grid lines."))
+            _("The number of minor grid steps between two major grid lines of the 2D canvas."))
         self.grid_major_every_spinner = FCSpinner()
         self.grid_major_every_spinner.set_range(1, 100)
         grids_grid.addWidget(self.grid_major_every_lbl, 10, 0)
         grids_grid.addWidget(self.grid_major_every_spinner, 10, 1)
 
-        self.grid_contrast_lbl = FCLabel('%s:' % _('Grid contrast'))
-        self.grid_contrast_lbl.setToolTip(
-            _("Multiplier of the grid line alpha. 1.0 keeps the default contrast."))
-        self.grid_contrast_spinner = FCDoubleSpinner()
-        self.grid_contrast_spinner.set_precision(1)
-        self.grid_contrast_spinner.set_range(0.0, 5.0)
-        self.grid_contrast_spinner.setSingleStep(0.1)
-        grids_grid.addWidget(self.grid_contrast_lbl, 12, 0)
-        grids_grid.addWidget(self.grid_contrast_spinner, 12, 1)
-
-        self.grid_scaling_lbl = FCLabel('%s:' % _('Scaling mode'))
+        self.grid_scaling_lbl = FCLabel('%s:' % _('Scaling'))
         self.grid_scaling_lbl.setToolTip(
-            _("Step ladder of the decimal grid: the 1.0 progression or the 1/2/5 progression."))
-        self.grid_scaling_combo = FCComboBox()
-        self.grid_scaling_combo.addItems(['decimal', 'one_two_five'])
-        grids_grid.addWidget(self.grid_scaling_lbl, 14, 0)
-        grids_grid.addWidget(self.grid_scaling_combo, 14, 1)
+            _("How the step of the grid lines of the 2D canvas follows the zoom:\n"
+              "- Decimal -> 1, 10, 100\n"
+              "- 1-2-5 -> 1, 2, 5, 10, 20, 50, 100"))
+        self.grid_scaling_radio = RadioSet([{'label': _('Decimal'), 'value': 'decimal'},
+                                            {'label': '1-2-5', 'value': 'one_two_five'}], compact=True)
+        grids_grid.addWidget(self.grid_scaling_lbl, 12, 0)
+        grids_grid.addWidget(self.grid_scaling_radio, 12, 1)
 
         # separator_line = QtWidgets.QFrame()
         # separator_line.setFrameShape(QtWidgets.QFrame.Shape.HLine)
@@ -428,41 +420,43 @@ class GeneralAPPSetGroupUI(OptionsGroupUI):
         ax_grid.addWidget(self.axis_width_label, 2, 0)
         ax_grid.addWidget(self.axis_width_entry, 2, 1)
 
-        # Origin marker (issue #114): opt-in +X/+Y stubs and a ring at document (0,0)
+        # Origin marker
         self.origin_marker_cb = FCCheckBox('%s' % _('Origin marker'))
         self.origin_marker_cb.setToolTip(
-            _("Draw constant-screen-size +X/+Y stubs and a ring near document (0,0).\n"
-              "Follows the Axis toggle."))
+            _("Mark the origin of the 2D canvas with a ring and with a line for +X and +Y.\n"
+              "The size on the screen does not change with the zoom.\n"
+              "The marker shows only when the axis is enabled."))
         ax_grid.addWidget(self.origin_marker_cb, 4, 0, 1, 2)
 
-        self.origin_stub_x_lbl = FCLabel('%s:' % _('+X stub'))
-        self.origin_stub_x_lbl.setToolTip(_("Color of the +X origin stub."))
-        self.origin_stub_x_color_entry = FCColorEntry()
+        color_icon = app_icon(self.app, 'set_colors', 64)
+        self.origin_stub_x_lbl = FCLabel('%s:' % _('X color'))
+        self.origin_stub_x_lbl.setToolTip(_("The color of the +X line. Empty: the color of the axis."))
+        self.origin_stub_x_color_entry = FCColorEntry(icon=color_icon)
         ax_grid.addWidget(self.origin_stub_x_lbl, 6, 0)
         ax_grid.addWidget(self.origin_stub_x_color_entry, 6, 1)
 
-        self.origin_stub_y_lbl = FCLabel('%s:' % _('+Y stub'))
-        self.origin_stub_y_lbl.setToolTip(_("Color of the +Y origin stub."))
-        self.origin_stub_y_color_entry = FCColorEntry()
+        self.origin_stub_y_lbl = FCLabel('%s:' % _('Y color'))
+        self.origin_stub_y_lbl.setToolTip(_("The color of the +Y line. Empty: the color of the axis."))
+        self.origin_stub_y_color_entry = FCColorEntry(icon=color_icon)
         ax_grid.addWidget(self.origin_stub_y_lbl, 8, 0)
         ax_grid.addWidget(self.origin_stub_y_color_entry, 8, 1)
 
-        self.origin_stub_length_lbl = FCLabel('%s:' % _('Stub length'))
-        self.origin_stub_length_lbl.setToolTip(_("Length of the origin stubs, in pixels."))
+        self.origin_stub_length_lbl = FCLabel('%s:' % _('Line length'))
+        self.origin_stub_length_lbl.setToolTip(_("The length of the +X and +Y lines, in pixels."))
         self.origin_stub_length_spinner = FCSpinner()
         self.origin_stub_length_spinner.set_range(10, 500)
         ax_grid.addWidget(self.origin_stub_length_lbl, 10, 0)
         ax_grid.addWidget(self.origin_stub_length_spinner, 10, 1)
 
         self.origin_ring_radius_lbl = FCLabel('%s:' % _('Ring radius'))
-        self.origin_ring_radius_lbl.setToolTip(_("Radius of the origin ring, in pixels."))
+        self.origin_ring_radius_lbl.setToolTip(_("The radius of the ring, in pixels."))
         self.origin_ring_radius_spinner = FCSpinner()
         self.origin_ring_radius_spinner.set_range(1, 100)
         ax_grid.addWidget(self.origin_ring_radius_lbl, 12, 0)
         ax_grid.addWidget(self.origin_ring_radius_spinner, 12, 1)
 
         # #############################################################################################################
-        # Canvas Background Frame (issue #114)
+        # Canvas Background Frame
         # #############################################################################################################
         self.canvas_bg_label = FCLabel('%s' % _("Canvas Background"), bold=True)
         self.layout.addWidget(self.canvas_bg_label)
@@ -475,21 +469,21 @@ class GeneralAPPSetGroupUI(OptionsGroupUI):
 
         self.canvas_gradient_cb = FCCheckBox('%s' % _('Gradient'))
         self.canvas_gradient_cb.setToolTip(
-            _("Paint the 2D canvas background with a vertical screen-space gradient\n"
-              "instead of the solid theme background. The 3D canvas is not affected."))
+            _("Show a vertical gradient behind the 2D canvas\n"
+              "instead of the canvas color of the theme."))
         cb_grid.addWidget(self.canvas_gradient_cb, 0, 0, 1, 2)
 
         self.canvas_grad_top_lbl = FCLabel('%s:' % _('Top color'))
         self.canvas_grad_top_lbl.setToolTip(
-            _("Top color of the gradient. Empty keeps the theme gradient colors."))
-        self.canvas_gradient_top_color_entry = FCColorEntry()
+            _("The top color of the gradient. Empty: the standard color of the theme."))
+        self.canvas_gradient_top_color_entry = FCColorEntry(icon=color_icon)
         cb_grid.addWidget(self.canvas_grad_top_lbl, 2, 0)
         cb_grid.addWidget(self.canvas_gradient_top_color_entry, 2, 1)
 
         self.canvas_grad_bottom_lbl = FCLabel('%s:' % _('Bottom color'))
         self.canvas_grad_bottom_lbl.setToolTip(
-            _("Bottom color of the gradient. Empty keeps the theme gradient colors."))
-        self.canvas_gradient_bottom_color_entry = FCColorEntry()
+            _("The bottom color of the gradient. Empty: the standard color of the theme."))
+        self.canvas_gradient_bottom_color_entry = FCColorEntry(icon=color_icon)
         cb_grid.addWidget(self.canvas_grad_bottom_lbl, 4, 0)
         cb_grid.addWidget(self.canvas_gradient_bottom_color_entry, 4, 1)
 
@@ -728,21 +722,25 @@ class GeneralAPPSetGroupUI(OptionsGroupUI):
                 ('global_hud_offset', self.hud_offset_entry, self.hud_offset_entry.valueChanged)):
             signal.connect(lambda *_args, k=key, w=widget: self.on_hud_changed(k, w))
 
-        # the opt-in canvas grid options (issue #114): each write applies the changed option to the canvas
-        for key, widget, signal, apply_attr in (
-                ('global_grid_snap_sync', self.grid_snap_sync_cb, self.grid_snap_sync_cb.stateChanged, 'apply_grid_spacing'),
-                ('global_grid_major_every', self.grid_major_every_spinner, self.grid_major_every_spinner.valueChanged, 'apply_grid_spacing'),
-                ('global_grid_contrast', self.grid_contrast_spinner, self.grid_contrast_spinner.valueChanged, 'apply_grid_spacing'),
-                ('global_grid_scaling_mode', self.grid_scaling_combo, self.grid_scaling_combo.currentIndexChanged, 'apply_grid_spacing'),
-                ('global_origin_marker', self.origin_marker_cb, self.origin_marker_cb.stateChanged, 'apply_origin_marker'),
-                ('global_origin_stub_x_color', self.origin_stub_x_color_entry, self.origin_stub_x_color_entry.editingFinished, 'apply_origin_marker'),
-                ('global_origin_stub_y_color', self.origin_stub_y_color_entry, self.origin_stub_y_color_entry.editingFinished, 'apply_origin_marker'),
-                ('global_origin_stub_length', self.origin_stub_length_spinner, self.origin_stub_length_spinner.valueChanged, 'apply_origin_marker'),
-                ('global_origin_ring_radius', self.origin_ring_radius_spinner, self.origin_ring_radius_spinner.valueChanged, 'apply_origin_marker'),
-                ('global_canvas_gradient', self.canvas_gradient_cb, self.canvas_gradient_cb.stateChanged, 'apply_canvas_gradient'),
-                ('global_canvas_gradient_top_color', self.canvas_gradient_top_color_entry, self.canvas_gradient_top_color_entry.editingFinished, 'apply_canvas_gradient'),
-                ('global_canvas_gradient_bottom_color', self.canvas_gradient_bottom_color_entry, self.canvas_gradient_bottom_color_entry.editingFinished, 'apply_canvas_gradient')):
-            signal.connect(lambda *_args, k=key, w=widget, a=apply_attr: self.on_canvas_option_changed(k, w, a))
+        for key, widget, signal in (
+                ('global_grid_snap_sync', self.grid_snap_sync_cb, self.grid_snap_sync_cb.stateChanged),
+                ('global_grid_major_every', self.grid_major_every_spinner, self.grid_major_every_spinner.valueChanged),
+                ('global_grid_scaling_mode', self.grid_scaling_radio, self.grid_scaling_radio.activated_custom),
+                ('global_origin_marker', self.origin_marker_cb, self.origin_marker_cb.stateChanged),
+                ('global_origin_stub_x_color', self.origin_stub_x_color_entry,
+                 self.origin_stub_x_color_entry.editingFinished),
+                ('global_origin_stub_y_color', self.origin_stub_y_color_entry,
+                 self.origin_stub_y_color_entry.editingFinished),
+                ('global_origin_stub_length', self.origin_stub_length_spinner,
+                 self.origin_stub_length_spinner.valueChanged),
+                ('global_origin_ring_radius', self.origin_ring_radius_spinner,
+                 self.origin_ring_radius_spinner.valueChanged),
+                ('global_canvas_gradient', self.canvas_gradient_cb, self.canvas_gradient_cb.stateChanged),
+                ('global_canvas_gradient_top_color', self.canvas_gradient_top_color_entry,
+                 self.canvas_gradient_top_color_entry.editingFinished),
+                ('global_canvas_gradient_bottom_color', self.canvas_gradient_bottom_color_entry,
+                 self.canvas_gradient_bottom_color_entry.editingFinished)):
+            signal.connect(lambda *_args, k=key, w=widget: self.on_canvas_option_changed(k, w))
 
     def on_mouse_cursor_color_enable(self, val):
         if val:
@@ -787,9 +785,8 @@ class GeneralAPPSetGroupUI(OptionsGroupUI):
         if plotcanvas is not None:
             plotcanvas.apply_hud_options()
 
-    def on_canvas_option_changed(self, key, widget, apply_attr):
+    def on_canvas_option_changed(self, key, widget):
         # only the changed option is written: the other widgets may still hold stale values while the form loads
         self.app.options[key] = widget.get_value()
-        plotcanvas = getattr(self.app, 'plotcanvas', None)
-        if plotcanvas is not None and hasattr(plotcanvas, apply_attr):
-            getattr(plotcanvas, apply_attr)()
+        if self.app.plotcanvas is not None:
+            self.app.plotcanvas.apply_canvas_options()

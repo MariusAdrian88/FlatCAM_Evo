@@ -15,7 +15,7 @@ import vispy.scene as scene
 from vispy.scene.cameras.base_camera import BaseCamera
 # from vispy.scene.widgets import Widget as VisPyWidget
 from vispy.color import Color
-from appGUI.VisPyVisuals import GridLines, CanvasGradient
+from appGUI.VisPyVisuals import GridLines
 from appGUI.canvas_colors import canvas_colors, is_dark_canvas
 from appGUI import shortcuts
 
@@ -49,9 +49,6 @@ class VisPyCanvas(scene.SceneCanvas):
         window_color = QPalette().color(QPalette.ColorRole.Window)
         back_color = theme_color if dark else window_color.name()
         tick_color = Color('gray' if dark or window_color.lightness() < 128 else 'black')
-        # colors of the optional gradient background
-        self._canvas_bg_top, self._canvas_bg_bottom = \
-            ('#40444D', '#32353B') if dark else ('#FFFFFF', '#F1F3F5')
 
         self.central_widget.bgcolor = back_color
         self.central_widget.border_color = back_color
@@ -103,15 +100,6 @@ class VisPyCanvas(scene.SceneCanvas):
         self.yaxis.link_view(view)
 
         self.view = view
-        self.view_bg = CanvasGradient(parent=self.view.scene,
-                                      top_color=self._canvas_bg_top,
-                                      bottom_color=self._canvas_bg_bottom)
-        self.view_bg.order = -2
-        self.view_bg.set_gl_state(depth_test=False)
-        # opt-in (global_canvas_gradient, S14): hidden by default, the solid 1.0 background shows through
-        self.view_bg.visible = False
-        self.view.events.resize.connect(self._update_canvas_gradient)
-        self._update_canvas_gradient()
         self.grid = GridLines(parent=self.view.scene, color=major_color, minor_color=minor_color)
 
         self.grid.set_gl_state(depth_test=False)
@@ -129,20 +117,6 @@ class VisPyCanvas(scene.SceneCanvas):
 
     def _flush_pan_on_draw(self, event=None):
         self.view.camera.flush_pan()
-
-    def _update_canvas_gradient(self, event=None):
-        if not hasattr(self, 'view_bg'):
-            return
-        view = self.view
-        try:
-            ratio = float(self.native.devicePixelRatioF())
-        except Exception:
-            ratio = 1.0
-        x, y = view.pos
-        w, h = view.size
-        canvas_h = float(self.size[1]) * ratio
-        bottom = canvas_h - (float(y) + float(h)) * ratio
-        self.view_bg.set_view_rect(bottom, float(h) * ratio)
 
     def render(self, *args, **kwargs):
         self.view.camera.flush_pan()

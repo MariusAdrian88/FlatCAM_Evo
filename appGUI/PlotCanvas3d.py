@@ -366,6 +366,9 @@ class PlotCanvas3d(QtCore.QObject, scene.SceneCanvas):
         factor = 25.4 if self.fcapp.app_units.upper() == 'IN' else 1
         return tuple(size * factor for size in self.workspace_size)
 
+    def apply_canvas_options(self):
+        """The options of the grid steps, the origin marker and the gradient are only for the 2D canvas."""
+
     def follow_units(self, old_units):
         """The project units changed: the workspace keeps its size in millimetres and the axes show the new units."""
         old_factor = 25.4 if old_units == 'IN' else 1

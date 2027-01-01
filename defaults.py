@@ -297,23 +297,19 @@ class AppDefaults:
         "global_hud_offset": 10,
         "global_grid_lines": True,
         "global_grid_snap": True,
-        # Opt-in canvas grid upgrades (issue #114): off by default, the 1.0 look and behaviour is kept.
-        # "global_grid_snap_sync": the 2D grid minor step follows the snap grid and renders two tiers
+        # the grid lines follow the snap grid instead of the decimal units
         "global_grid_snap_sync": False,
-        # minor steps between two major grid lines (snap-sync path)
+        # the number of minor steps between 2 major grid lines
         "global_grid_major_every": 10,
-        # multiplier of the grid line alpha (1.0 keeps the default contrast)
-        "global_grid_contrast": 1.0,
-        # 'decimal' (the 1.0 step ladder) or 'one_two_five' (the 1/2/5 step ladder)
+        # the steps of the grid lines when the zoom changes: 'decimal' (1, 10, 100) or 'one_two_five' (1, 2, 5, 10)
         "global_grid_scaling_mode": 'decimal',
-        # Origin marker at document (0,0): +X/+Y stubs and a ring, constant screen size
+        # the marker at the origin: a line for +X and for +Y and a ring, with sizes in pixels
         "global_origin_marker": False,
-        "global_origin_stub_x_color": '#D23B2E',
-        "global_origin_stub_y_color": '#8DC63F',
-        # stub length and ring radius, in pixels
+        "global_origin_stub_x_color": '#D23B2EFF',
+        "global_origin_stub_y_color": '#8DC63FFF',
         "global_origin_stub_length": 90,
         "global_origin_ring_radius": 8,
-        # Opt-in vertical screen-space gradient canvas background; empty colors keep the theme gradient
+        # the gradient background of the 2D canvas; an empty color is the standard gradient color of the theme
         "global_canvas_gradient": False,
         "global_canvas_gradient_top_color": '',
         "global_canvas_gradient_bottom_color": '',

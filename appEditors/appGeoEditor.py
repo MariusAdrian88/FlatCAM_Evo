@@ -614,6 +614,10 @@ class AppGeoEditor(QtCore.QObject):
 
         self.app.ui.grid_gap_x_entry.textChanged.connect(self.on_gridx_val_changed)
         self.app.ui.grid_gap_y_entry.textChanged.connect(self.on_gridy_val_changed)
+        # the grid lines of the canvas can follow the snap grid: they read the new step at the next draw
+        for signal in (self.app.ui.grid_gap_x_entry.textChanged, self.app.ui.grid_gap_y_entry.textChanged,
+                       self.app.ui.grid_gap_link_cb.toggled):
+            signal.connect(lambda *_args: self.app.plotcanvas.update())
         self.app.ui.snap_max_dist_entry.textChanged.connect(
             lambda: self.entry2option("global_snap_max", self.app.ui.snap_max_dist_entry))
 

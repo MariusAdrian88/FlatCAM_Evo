@@ -47,6 +47,11 @@ Canvas:
 - replaced Dark Canvas with a Canvas section in Application -> GUI Preferences. The Light and Dark themes each have colors for the canvas, major grid lines and minor grid lines, including opacity
 - changed: the 2D and 3D views use the selected grid colors. The workspace outline follows the major grid lines. Automatic cursor and dimension colors follow the canvas brightness
 - kept the previous dark gray background for the Dark theme and the black background for users who enabled Dark Canvas with a light interface
+- added: Preferences -> General -> App Settings has new options for the 2D canvas (issue #114). With the default values the canvas looks the same as before (merged PR #115 from jvegaf)
+- added: Follow the snap grid. The grid lines show the steps that the cursor snaps to, and follow the X, Y and link settings of the grid toolbar at once. When the steps are too close on the screen, only a part of them is shown. Off by default (merged PR #115 from jvegaf)
+- added: Major every sets the number of minor steps between two major grid lines. Scaling selects how the grid step follows the zoom: Decimal (1, 10, 100) or 1-2-5 (1, 2, 5, 10, 20). The defaults are 10 and Decimal (merged PR #115 from jvegaf)
+- added: Origin marker. A ring and colored +X and +Y lines mark the origin and keep their size on the screen at each zoom. The colors, the line length and the ring radius can be changed. The marker shows only when the axis is enabled. Off by default (merged PR #115 from jvegaf)
+- added: Canvas Background -> Gradient shows a vertical gradient behind the 2D canvas, with a top and a bottom color. Off by default (merged PR #115 from jvegaf)
 
 Follow paths of Gerber objects:
 - fixed: the Follow plugin works on a panel made from a Gerber object (issue #116). Before, Panelize and the Tcl command panelize made the panel without its follow paths, so Follow reported that there are no paths. The panel now has the paths of the source in every copy. The Follow option of the Gerber plot and the board outline in the PCB Viewer use them too
