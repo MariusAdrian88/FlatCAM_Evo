@@ -2437,6 +2437,19 @@ class MainGUI(QtWidgets.QMainWindow):
             # self.app.plotcanvas.native.setParent(tab_detached)
             # self.app.plotcanvas.freeze()
 
+    def saveState(self, version=0):
+        # A temporary title bar collapse must not become the startup or pre-editor layout.
+        title_bar = getattr(self, 'title_bar', None)
+        if version == 0 and title_bar is not None and title_bar.expanded_state is not None:
+            return title_bar.expanded_state
+        return super().saveState(version)
+
+    def restoreState(self, state, version=0):
+        title_bar = getattr(self, 'title_bar', None)
+        if title_bar is not None and title_bar.expanded_state is not None:
+            title_bar.toggle_toolbars()
+        return super().restoreState(state, version)
+
     def build_titlebar(self):
         self.title_bar = None
         self.title_toolbar = None

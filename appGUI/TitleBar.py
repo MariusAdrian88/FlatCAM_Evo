@@ -400,13 +400,13 @@ class TitleBar(QtWidgets.QWidget):
 
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(6, 0, 0, 0)
-        layout.setSpacing(2)
+        layout.setSpacing(1)
         self.setMinimumHeight(30)
         self.setStyleSheet("""
             QWidget#title_bar QToolButton {
                 padding: 0px; margin: 0px; border: 0px; min-height: 0px; min-width: 0px;
             }
-            QWidget#title_bar > QToolButton { min-width: 32px; max-width: 32px; }
+            QWidget#title_bar > QToolButton { min-width: 22px; max-width: 22px; }
             QWidget#title_bar WindowControlButton { min-width: 46px; max-width: 46px; }
             QWidget#title_bar QToolButton:hover { background-color: rgba(127, 127, 127, 0.2); }
             QWidget#title_bar QToolButton#title_close:hover {
@@ -414,8 +414,8 @@ class TitleBar(QtWidgets.QWidget):
             }
             QMenuBar#title_menu { padding: 0px; margin: 0px; border: 0px; background: transparent; }
             QMenuBar#title_menu::item { padding: 0px 6px; }
-            QToolBar#title_toolbar { padding: 0px; margin: 0px; border: 0px; spacing: 4px; }
-            QToolBar#title_toolbar QToolButton { padding: 4px 6px; }
+            QToolBar#title_toolbar { padding: 0px; margin: 0px; border: 0px; spacing: 2px; }
+            QToolBar#title_toolbar QToolButton { padding: 4px 3px; }
         """)
 
         self.save_button = QtWidgets.QToolButton(self)
@@ -502,6 +502,8 @@ class TitleBar(QtWidgets.QWidget):
 
         # Axis, HUD, Workspace and Preferences: the same actions as the Status Toolbar buttons
         app = window.app
+        self.expanded_state = None
+        self.collapsed_toolbars = []
         self.view_buttons = {}
         for key, tip, action in (
                 ('axis', _("Toggle the display of axis on canvas"), lambda: app.plotcanvas.on_toggle_axis()),
@@ -509,7 +511,8 @@ class TitleBar(QtWidgets.QWidget):
                 ('workspace', _("Draw a delimiting rectangle on canvas.\n"
                                 "The purpose is to illustrate the limits for our work."),
                  lambda: app.on_workspace_toggle()),
-                ('preferences', _("Preferences"), lambda: app.on_toggle_preferences())):
+                ('preferences', _("Preferences"), lambda: app.on_toggle_preferences()),
+                ('toolbars', _("Hide main toolbars"), self.toggle_toolbars)):
             button = QtWidgets.QToolButton(self)
             button.setAutoRaise(True)
             button.setToolTip(tip)
@@ -539,7 +542,7 @@ class TitleBar(QtWidgets.QWidget):
             button.setIconSize(QtCore.QSize(size, size))
         self.view_buttons['preferences'].setIconSize(QtCore.QSize(14, 14))
         window_controls = QtWidgets.QHBoxLayout()
-        window_controls.setContentsMargins(0, 0, 0, 0)
+        window_controls.setContentsMargins(22 - layout.spacing(), 0, 0, 0)
         window_controls.setSpacing(0)
         for button in (self.minimize_button, self.maximize_button, self.close_button):
             button.setFixedWidth(46)
@@ -575,10 +578,39 @@ class TitleBar(QtWidgets.QWidget):
         self.update_title()
         self.update_window_state()
 
+    def toggle_toolbars(self):
+        window = self.window()
+        if self.expanded_state is None:
+            self.expanded_state = window.saveState(0)
+            self.collapsed_toolbars = [
+                bar for bar in window.findChildren(QtWidgets.QToolBar)
+                if window.toolBarArea(bar) != QtCore.Qt.ToolBarArea.NoToolBarArea and bar.isVisible()
+            ]
+            for bar in self.collapsed_toolbars:
+                bar.hide()
+        else:
+            self.expanded_state = None
+            for bar in self.collapsed_toolbars:
+                bar.show()
+            self.collapsed_toolbars.clear()
+        self.update_toolbar_button()
+
+    def update_toolbar_button(self):
+        collapsed = self.expanded_state is not None
+        button = self.view_buttons['toolbars']
+        tip = _("Restore main toolbars") if collapsed else _("Hide main toolbars")
+        button.setToolTip(tip)
+        button.setAccessibleName(tip)
+        name = 'titlebar_expand' if collapsed else 'titlebar_collapse'
+        icon = self.window().app.get_icon(name, 12)
+        if isinstance(icon, QtGui.QIcon):
+            button.setIcon(icon)
+
     def reload_view_icons(self):
         """Tint the original title bar glyphs without changing their outlines."""
         app = self.window().app
         ink = icon_color(app)
+        self.update_toolbar_button()
         for key, size in (('axis', 64), ('hud', 64), ('preferences', 18)):
             icon = app.get_icon('titlebar_' + key, size)
             if not isinstance(icon, QtGui.QIcon):
@@ -605,7 +637,7 @@ class TitleBar(QtWidgets.QWidget):
         icon, size = name_icon(name, icon_color(self.window().app))
         button.setIcon(icon)
         button.setIconSize(size * 0.75)
-        button.setFixedWidth(max(32, size.width() + 16))
+        button.setFixedWidth(max(22, size.width() + 8))
 
     def set_hamburger(self, on):
         self.hamburger = bool(on)
