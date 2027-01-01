@@ -27,7 +27,7 @@ def check_release(executable):
         raise RuntimeError(f'Bundled MCP icons are missing from {lib_dir}: {", ".join(missing_icons)}')
     icon_dir = lib_dir / 'assets' / 'icons'
     theme_icons = ['iso', 'drill', 'mcp_start', 'mcp_stop']
-    missing_theme = [f'{style}/{name}.svg' for style in ('classic', 'duotone')
+    missing_theme = [f'{style}/{name}.svg' for style in ('classic', 'circuit')
                      for name in theme_icons if not (icon_dir / style / f'{name}.svg').is_file()]
     if missing_theme:
         raise RuntimeError(f'Bundled icon theme is missing from {lib_dir}: {", ".join(missing_theme)}')

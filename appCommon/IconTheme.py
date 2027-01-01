@@ -1,4 +1,4 @@
-"""Classic and Duotone SVG icons with per-theme user colors and raster fallback."""
+"""Classic and Circuit SVG icons with per-theme user colors and raster fallback."""
 
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ def normalize_icon_name(name):
 
 def icon_default_colors(icon_set, theme):
     palette = ICON_PALETTES[theme]
-    if icon_set == 'duotone':
+    if icon_set == 'circuit':
         return palette['ink'], palette['accent']
     primary = '#4d4d4d' if theme == 'light' else '#9AA0A6'
     return primary, primary
@@ -139,7 +139,7 @@ class IconThemeResolver:
                  dark_resources='assets/resources/dark_resources', *, icon_set=None, options=None):
         options = options if options is not None else {}
         selected = icon_set or options.get('global_icon_set', 'classic')
-        self.icon_set = 'duotone' if selected == 'duotone' else 'classic'
+        self.icon_set = 'circuit' if selected in ('circuit', 'duotone') else 'classic'
         self.icons_dir = Path(icons_dir) / self.icon_set
         self.resource_dirs = {
             'light': Path(light_resources),

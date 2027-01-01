@@ -447,7 +447,7 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
         grid1.addWidget(FCLabel(_("Icons set")), 42, 0)
         self.icon_set_combo = FCChoiceComboBox([
             {'label': _('Classic'), 'value': 'classic'},
-            {'label': _('Duotone'), 'value': 'duotone'}
+            {'label': _('Circuit'), 'value': 'circuit'}
         ])
         grid1.addWidget(self.icon_set_combo, 42, 1)
         self.icon_color_light_entry = FCColorEntry(icon=color_icon)

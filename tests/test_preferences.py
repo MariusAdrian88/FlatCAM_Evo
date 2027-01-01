@@ -315,6 +315,7 @@ class TestVersionIndependentPreferences:
         filename.write_text(json.dumps({"tools_sub_delete_sources": True, "tools_film_png_dpi": 96,
                                         "global_dark_canvas": True,
                                         "global_icon_color_light": "#4d4d4d", "global_icon_color_dark": "#abcdef",
+                                        "global_icon_set": "duotone",
                                         "global_dark_canvas": True, "global_canvas_color_dark": "#000000FF",
                                         "global_grid_major_color_dark": "#DEDEDE6C",
                                         "global_grid_minor_color_dark": "#DEDEDE42"}))
@@ -328,6 +329,7 @@ class TestVersionIndependentPreferences:
         assert "global_dark_canvas" not in defaults
         assert defaults["global_icon_color_light"] == "#4d4d4d"
         assert defaults["global_icon_color_dark"] == "#abcdef"
+        assert defaults["global_icon_set"] == "circuit"
         assert defaults["global_canvas_color_dark"] == "#202124FF"
         assert defaults["global_canvas_color_light"] == "#000000FF"
         assert defaults["global_grid_major_color_light"] == "#DEDEDE6C"
@@ -3325,7 +3327,7 @@ def test_icon_preferences_are_saved_only_after_confirming_restart(pref_app, monk
         assert entry.button.isEnabled()
         assert entry.get_value() == fields[f'global_icon_color_{theme}'].get_value()
     changes = {
-        'global_icon_set': 'duotone',
+        'global_icon_set': 'circuit',
         'global_icon_color_light': '#345678',
         'global_icon_color_dark': '#abcdef',
         'global_icon_secondary_light': '#123456',
@@ -3337,7 +3339,7 @@ def test_icon_preferences_are_saved_only_after_confirming_restart(pref_app, monk
     original = {key: fields[key].get_value() for key in changes}
     from PyQt6 import QtGui, QtWidgets
     combo = fields['global_icon_set']
-    combo.set_value('duotone')
+    combo.set_value('circuit')
     combo.activated.emit(combo.currentIndex())
     for theme, primary, secondary in [('light', '#4d5157', '#0081db'), ('dark', '#e4e7eb', '#8ab4f7')]:
         entry = fields[f'global_icon_secondary_{theme}']

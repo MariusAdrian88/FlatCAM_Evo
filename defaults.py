@@ -1615,6 +1615,8 @@ class AppDefaults:
         # ponytail: strip obsolete 'version' field from loaded data
         defaults.pop('version', None)
         defaults.pop('global_graphic_engine', None)
+        if defaults.get('global_icon_set') == 'duotone':
+            defaults['global_icon_set'] = 'circuit'
         if defaults.pop('global_dark_canvas', False):
             # Dark Canvas forced a black background even with a light interface.
             defaults.setdefault('global_canvas_color_light', '#000000FF')

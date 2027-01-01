@@ -1,4 +1,6 @@
-# FlatCAM icon theme (SVG)
+# Circuit — FlatCAM SVG icon set
+
+Jose Vega (@jvegaf) contributed the original SVG theme and artwork in [PR #119](https://github.com/MariusAdrian88/FlatCAM_Evo/pull/119).
 
 Project-owned, multi-color SVG icons for FlatCAM (S1, S6). Icons are rendered by
 `appCommon.IconTheme.IconThemeResolver`, which substitutes palette tokens for the
@@ -6,17 +8,17 @@ active theme before rendering (Qt SVG does not resolve CSS custom properties).
 
 ## Naming and resolution
 
-- One icon per file: `assets/icons/<name>.svg`.
+- One icon per file: `assets/icons/circuit/<name>.svg`.
 - The canonical name is the logical icon name without size or extension
   (for example `save.svg`).
 - Legacy raster requests such as `save32.png` are normalized to `save` and resolve
-  to `assets/icons/save.svg` when it exists (S5 compatibility).
+  to `assets/icons/circuit/save.svg` when it exists (S5 compatibility).
 - If no SVG exists, the resolver falls back to the legacy raster resources
   (`assets/resources/` for light, `assets/resources/dark_resources/` for dark).
 
 The raster files under `assets/resources/` stay as legacy fallback for mock apps and
 names outside the SVG catalog; the SVG theme takes precedence whenever
-`assets/icons/<name>.svg` exists (S5).
+`assets/icons/circuit/<name>.svg` exists (S5).
 
 ## Grid / geometry contract
 
@@ -63,6 +65,6 @@ Example:
 ## Adding an icon
 
 1. Pick the canonical legacy name (without size/extension), e.g. `project_save`.
-2. Create `assets/icons/<name>.svg` using the 24x24 grid and token placeholders.
+2. Create `assets/icons/circuit/<name>.svg` using the 24x24 grid and token placeholders.
 3. Keep artwork original (S6); do not copy third-party icon SVGs.
 4. Add/adjust the topical test when converting a call site (T2+).
